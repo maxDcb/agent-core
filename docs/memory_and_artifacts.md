@@ -101,9 +101,19 @@ estimated space. `HistoryCompactor`:
 - always keeps the newest group, even if that group alone exceeds the budget;
 - does not retain isolated older groups because they are marked `pinned`.
 
-The overflow prefix remains stored. An enforced `LLMContextPolicy` is the
-separate hard guard that measures the complete provider request and rejects an
-irreducible overflow before provider invocation.
+The overflow prefix remains stored. With a matching artifact runtime, context
+assembly exposes a reference to the omitted transcript. The file store uses a
+stable thread owner within the run namespace and reuses identical archive parts
+as the prefix grows. The actor receives the reader when its schema fits the
+request and can inspect the archive under the existing read limits. A finalizer
+without retrieval reports the uncertainty from omitted evidence.
+
+An enforced `LLMContextPolicy` measures the complete request and rejects an
+irreducible overflow before provider invocation. Explicit objective and
+instruction roles stay mandatory through projection. Model-written handoffs
+and investigation notes enter as lower-priority, derived context. Reflection
+claims remain provisional and retain artifact and exchange references where
+available.
 
 ## Lossless tool-result artifacts
 

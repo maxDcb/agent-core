@@ -10,6 +10,10 @@ agent package.
 Version `0.6.0` is an alpha release. The runtime is usable and tested, but the
 public API may still evolve before `1.0.0`.
 
+See the [model-led runtime and migration guide](docs/model-led-runtime-refactoring.md)
+for verified outcomes, bounded repair, evidence retrieval and execution replay.
+See [benchmark readiness](docs/benchmark_readiness.md) for the offline evaluation harness.
+
 ## What It Provides
 
 - Tool-calling assistant loop with pending tool result and resume support

@@ -170,12 +170,21 @@ Conversation execution captures all built-in provider calls made in the turn,
 including internal synthesis calls. Pending resumes append stable call records
 instead of replacing or duplicating previous usage.
 
+Session state and conversation traces are selected by namespace and thread.
+Use `session_scope(thread_id, namespace_id=namespace_id)` for application
+session operations and `load_run_trace_for_session(..., namespace_id=namespace_id)`
+when retrieving a trace. Omitted namespace and `default` address the legacy
+session files. Named namespaces use independent storage and require an
+explicit migration of legacy data belonging to them. The file-backed store
+rejects concurrent ownership and uses persisted revisions to fence stale writes.
+Custom session stores receive a qualified key for named namespaces and own
+their consistency guarantees.
+
 Conversation memory has three layers:
 
 1. `ExchangeMemory` records each atomic assistant/tool interaction. Runtime
-   records are written atomically with their context block; investigation
-   reflections add grounded facts, gaps and next actions without another model
-   call.
+   records are written atomically with their context block. Investigation
+   reflections add provisional interpretations, gaps, and proposed next actions.
 2. `TurnMemory` stores one immutable turn summary and the complete replacement
    operational handoff synthesized from the previous bounded handoff and the
    completed current turn. It never reads the full thread or a historical
@@ -193,13 +202,12 @@ memory persistence is reconciled on the next prompt build without calling the
 model. Memory persistence failure is isolated from the user-visible result;
 the persisted raw turn remains available for the same reconciliation path.
 
-Recent raw history is selected as a contiguous suffix of whole turn groups for
-provider continuity. Selection stops at the first older group that does not fit;
-it never creates holes by retaining isolated pinned history. The newest group
-is always retained even if it alone exceeds the soft history budget. Historical
-blocks outside that window remain stored for audit, but long-term memory no
-longer depends on a block crossing an overflow threshold. An enforced
-`LLMContextPolicy` is the separate hard guard for the complete provider request.
+Recent raw history is selected as a contiguous suffix of whole turn groups.
+The newest group remains eligible even if it alone exceeds the soft budget.
+Older groups remain durable and can be reached through a thread-scoped archive
+reference when the reader fits. An enforced `LLMContextPolicy` measures the
+complete provider request, keeps the canonical objective and mandatory
+instructions, and returns an explicit capacity failure if they cannot fit.
 
 ## Application pipelines
 

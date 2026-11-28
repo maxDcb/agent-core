@@ -6,7 +6,9 @@
 - `investigate`: a bounded loop that can plan, call tools, observe results, update structured state, and decide whether to continue, ask the user, stop, or answer.
 - `deep_investigate`: a larger bounded investigation preset with final critique enabled by default.
 
-Investigation state is domain-agnostic. It stores concise, auditable artifacts only: facts, hypotheses, evidence gaps, completed actions, next actions, risk notes, confidence, and stop reason. Raw chain-of-thought is not stored, exposed, or included in returned metadata.
+Investigation state is domain-agnostic. It stores provisional observations,
+hypotheses, evidence gaps, actions, risk notes, confidence, and stop reasons.
+Use observed tool evidence and application acceptance to verify outcomes.
 
 Domain-specific behavior still belongs in `DomainHooks`, tools, or an external domain package. Core investigation prompts intentionally avoid domain-specific assumptions.
 
@@ -35,12 +37,27 @@ malformed. Leave it `False` for batch or pipeline flows where malformed
 structured state should fail loudly.
 
 ```python
-from agent_core import RunOptions
+from agent_core import RunContext, RunOptions
 
 result = orchestrator.run_turn_result(
-    "Investigate this issue using available tools.",
+    user_input="Investigate this issue using available tools.",
+    thread_id="incident-1",
+    context=RunContext(namespace_id="operations", thread_id="incident-1"),
     options=RunOptions.investigate(),
 )
 ```
 
 Each completed investigation result includes compact metadata such as mode, iterations used, tool calls used, stop reason, and a compact investigation state summary.
+
+Repeated actions are advisory. `max_no_progress_iterations` sets the number of
+repeated batches before the actor gets a prompt to try another approach.
+Different arguments and environment revisions count as distinct actions even
+when the observed content is identical.
+
+For headless runs, `StructuredTaskSpec(investigation=True, ...)` enables
+investigation assistance. Its default reflection policy, `on_stagnation`,
+reflects once when a streak reaches three repeated batches. Use `every_batch`
+for an explicitly supervised comparison or `disabled` to omit reflection.
+Set `investigation_plan=False` or `investigation_review=False` to omit the
+corresponding phase. A critique refers to the exact candidate and its evidence
+index. Application acceptance determines verified success.
