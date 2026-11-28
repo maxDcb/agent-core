@@ -20,13 +20,23 @@ from agent_core.llm.base import (
     LLMMessage,
     LLMToolCall,
     LLMToolDefinition,
+    audit_request_parameters,
     provider_request_id,
     publish_llm_completion,
     token_usage_from_openai_response,
 )
 from agent_core.llm.errors import LLMProviderError
 from agent_core.llm.openai_compat import create_chat_completion_with_adaptive_retry
-from agent_core.llm.openai_request_policy import OpenAIChatRequestNormalizer, OpenAIModelCapabilityResolver
+from agent_core.llm.openai_request_policy import (
+    OpenAIChatRequestNormalizer,
+    OpenAIModelCapabilityResolver,
+    describe_openai_chat_capabilities,
+)
+from agent_core.llm.provider_contracts import (
+    ProviderCapabilities,
+    normalize_provider_stop_reason,
+    provider_rejection_reason,
+)
 from agent_core.logging_utils import get_logger
 
 logger = get_logger(__name__)
@@ -76,6 +86,9 @@ class AzureOpenAIProvider:
             },
         )
 
+    def describe_capabilities(self, *, model: str | None = None) -> ProviderCapabilities:
+        return describe_openai_chat_capabilities(self.capability_resolver, model=model, parallel_tool_calls=True)
+
     def complete_text(
         self,
         *,
@@ -87,14 +100,16 @@ class AzureOpenAIProvider:
         # This method is for internal summarization-style completions. It intentionally avoids tool
         # exposure so components like a working-memory synthesizer cannot trigger tool calls.
         started_at = time.monotonic()
-        response, provider_attempts = self._create_chat_completion(
+        response, provider_attempts, request_parameters = self._create_chat_completion(
             messages=messages,
             model=model,
             temperature=temperature,
             tools=None,
             options=options,
         )
-        message = response.choices[0].message
+        choice = response.choices[0]
+        message = choice.message
+        provider_stop_reason = getattr(choice, "finish_reason", None)
         logger.debug(
             "Received Azure text-only completion response",
             extra={"content_length": len(message.content or "")},
@@ -109,6 +124,13 @@ class AzureOpenAIProvider:
                 provider_request_id=provider_request_id(response),
                 duration_seconds=round(time.monotonic() - started_at, 3),
                 provider_attempts=provider_attempts,
+                stop_reason=normalize_provider_stop_reason(
+                    provider_stop_reason,
+                    has_tool_calls=bool(getattr(message, "tool_calls", None)),
+                    refused=bool(getattr(message, "refusal", None)),
+                ),
+                provider_stop_reason=provider_stop_reason,
+                request_parameters=request_parameters,
             ),
             purpose=_call_purpose(options, default="text"),
         )
@@ -125,14 +147,16 @@ class AzureOpenAIProvider:
         # This is the primary agent loop method. It keeps tool-calling enabled for the assistant's
         # main investigation turn and should not be used for internal synthesis tasks.
         started_at = time.monotonic()
-        response, provider_attempts = self._create_chat_completion(
+        response, provider_attempts, request_parameters = self._create_chat_completion(
             messages=messages,
             model=model,
             temperature=temperature,
             tools=tools,
             options=options,
         )
-        message = response.choices[0].message
+        choice = response.choices[0]
+        message = choice.message
+        provider_stop_reason = getattr(choice, "finish_reason", None)
         tool_calls: list[LLMToolCall] = []
 
         if getattr(message, "tool_calls", None):
@@ -167,6 +191,13 @@ class AzureOpenAIProvider:
                 provider_request_id=provider_request_id(response),
                 duration_seconds=round(time.monotonic() - started_at, 3),
                 provider_attempts=provider_attempts,
+                stop_reason=normalize_provider_stop_reason(
+                    provider_stop_reason,
+                    has_tool_calls=bool(tool_calls),
+                    refused=bool(getattr(message, "refusal", None)),
+                ),
+                provider_stop_reason=provider_stop_reason,
+                request_parameters=request_parameters,
             ),
             purpose=_call_purpose(options, default="tool_loop"),
         )
@@ -179,7 +210,7 @@ class AzureOpenAIProvider:
         temperature: float,
         tools: list[LLMToolDefinition] | None,
         options: LLMCallOptions | None = None,
-    ) -> tuple[Any, int]:
+    ) -> tuple[Any, int, dict[str, Any]]:
         if not self.azure_endpoint_configured:
             raise LLMProviderError(
                 kind="configuration_error",
@@ -223,7 +254,9 @@ class AzureOpenAIProvider:
                     request["max_tokens"] = options.max_output_tokens
                 if options.reasoning_effort:
                     request["reasoning_effort"] = options.reasoning_effort
+            audit = audit_request_parameters(request, options)
             normalization = self.request_normalizer.normalize(request)
+            audit.adaptations = normalization.changes
             request = normalization.request
             for change in normalization.changes:
                 logger.debug("Adjusted Azure OpenAI chat completion request", extra={"model": model, "change": change})
@@ -243,6 +276,8 @@ class AzureOpenAIProvider:
                 capability_resolver=self.capability_resolver,
                 response_format_fallback=options.response_format_fallback if options is not None else None,
                 on_attempt=count_attempt,
+                on_request=audit.record_effective,
+                request_timeout_seconds=self.timeout_seconds,
             )
             logger.info(
                 "Received Azure OpenAI chat completion response",
@@ -261,6 +296,7 @@ class AzureOpenAIProvider:
                 kind="request_error",
                 user_message="The assistant could not reach Azure OpenAI. Check network access and try again.",
                 detail=str(exc),
+                stop_reason="timeout" if isinstance(exc, APITimeoutError) else "transport_failure",
             ) from exc
         except RateLimitError as exc:
             logger.exception("Azure OpenAI request was rate limited")
@@ -270,9 +306,11 @@ class AzureOpenAIProvider:
                 detail=str(exc),
             ) from exc
         except (BadRequestError, APIStatusError) as exc:
+            stop_reason = provider_rejection_reason(exc)
             logger.exception("Azure OpenAI request was rejected by the API")
             raise LLMProviderError(
-                kind="request_error",
+                kind="context_overflow" if stop_reason == "context_exhaustion" else "request_error",
+                stop_reason=stop_reason,
                 user_message="Azure OpenAI rejected the request. Review the deployment name, API version, and payload.",
                 detail=str(exc),
             ) from exc
@@ -283,6 +321,8 @@ class AzureOpenAIProvider:
                 user_message="Azure OpenAI failed unexpectedly. Try again after checking the provider configuration.",
                 detail=str(exc),
             ) from exc
+        except LLMProviderError:
+            raise
         except Exception as exc:
             logger.exception("Unexpected non-SDK provider error")
             raise LLMProviderError(
@@ -298,7 +338,7 @@ class AzureOpenAIProvider:
                 user_message="Azure OpenAI returned an unusable response.",
                 detail="Response contained no choices",
             )
-        return response, provider_attempts
+        return response, provider_attempts, audit.to_dict(reported_model=getattr(response, "model", None))
 
     def _get_client(self) -> AzureOpenAI:
         if self.client is None:
@@ -309,6 +349,7 @@ class AzureOpenAIProvider:
                 api_key=self.api_key,
                 api_version=self.api_version,
                 timeout=self.timeout_seconds,
+                max_retries=0,
             )
         return self.client
 

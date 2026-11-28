@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Any, Literal, TypeAlias
 
 from agent_core.context_planner import LLMContextPolicy
@@ -29,6 +30,7 @@ class RunOptions:
     llm_context_policy: LLMContextPolicy | None = None
     tool_artifact_policy: ToolArtifactPolicy | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    deadline_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.mode not in {"direct", "investigate", "deep_investigate"}:
@@ -41,6 +43,12 @@ class RunOptions:
             raise ValueError("max_tool_calls cannot be negative")
         if self.max_no_progress_iterations < 0:
             raise ValueError("max_no_progress_iterations cannot be negative")
+        if self.deadline_seconds is not None and (
+            isinstance(self.deadline_seconds, bool)
+            or not isfinite(self.deadline_seconds)
+            or self.deadline_seconds <= 0
+        ):
+            raise ValueError("deadline_seconds must be positive and finite")
         if not 0.0 <= self.min_confidence_to_answer <= 1.0:
             raise ValueError("min_confidence_to_answer must be between 0.0 and 1.0")
         self.metadata = dict(self.metadata)

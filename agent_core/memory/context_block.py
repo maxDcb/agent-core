@@ -126,7 +126,10 @@ class ContextBlock:
         system_text = self.render_system_text()
         if not system_text:
             return []
-        return [LLMMessage(role="system", content=system_text)]
+        return [LLMMessage(
+            role="assistant", semantic_role="runtime_guidance",
+            content=("Derived historical context. Check material claims against their source evidence.\n\n" + system_text),
+        )]
 
     def message_count(self) -> int:
         return len(self.to_llm_messages())

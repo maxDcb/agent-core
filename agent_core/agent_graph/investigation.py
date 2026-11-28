@@ -115,6 +115,7 @@ class InvestigationOperations(Protocol):
         self,
         *,
         user_input: str,
+        context: ExecutionContext,
         turn_index: int,
         options: RunOptions,
         state: InvestigationState,
@@ -319,6 +320,19 @@ class InvestigationTurnNodes:
                 ),
             }
 
+        if llm_response.stop_reason in {"output_truncation", "refusal", "continuation_required"}:
+            return {
+                "iterations_used": iterations_used,
+                "result": self.operations._attach_metadata(
+                    AgentTurnResult(
+                        status="completed", content=llm_response.content,
+                        metadata={"outcome": "partial_result" if llm_response.stop_reason == "output_truncation" else "inconclusive"},
+                    ),
+                    options=options, iterations_used=iterations_used, tool_calls_used=state["tool_calls_used"],
+                    stop_reason=llm_response.stop_reason, state=investigation_state,
+                ),
+            }
+
         assistant_message = LLMMessage(
             role="assistant",
             content=llm_response.content,
@@ -449,6 +463,7 @@ class InvestigationTurnNodes:
             raise RuntimeError("Investigation graph cannot reflect without a tool step")
         result, no_progress_iterations = self.operations._reflect_and_decide_after_tools(
             user_input=state["user_input"],
+            context=state["context"],
             turn_index=state["turn_index"],
             options=state["options"],
             state=state["investigation_state"],

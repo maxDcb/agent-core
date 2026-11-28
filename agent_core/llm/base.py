@@ -6,7 +6,19 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, cast
 
+from agent_core.llm.provider_contracts import (
+    LLMStopReason,
+    ProviderContinuation,
+    RequestParameterAudit,
+    request_parameter_snapshot,
+    stored_stop_reason,
+)
+
 LLMMessageRole = Literal["system", "user", "assistant", "tool"]
+LLMMessageSemanticRole = Literal[
+    "objective", "application_instructions", "execution_constraints", "runtime_guidance",
+    "hypothesis", "observation", "evidence", "plan", "history",
+]
 CONTEXT_PAYLOAD_PREFIX_KEY = "context_payload_prefix"
 
 
@@ -51,6 +63,20 @@ class LLMMessage:
     tool_call_id: str | None = None
     tool_calls: list[LLMToolCall] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    semantic_role: LLMMessageSemanticRole | None = None
+
+    def __post_init__(self) -> None:
+        # Runtime message metadata is persisted separately from provider wire data.
+        if self.semantic_role is not None:
+            self.metadata = {**self.metadata, "semantic_role": self.semantic_role}
+            return
+        known_roles = {
+            "objective", "application_instructions", "execution_constraints", "runtime_guidance",
+            "hypothesis", "observation", "evidence", "plan", "history",
+        }
+        role = self.metadata.get("semantic_role")
+        if isinstance(role, str) and role in known_roles:
+            self.semantic_role = cast(LLMMessageSemanticRole, role)
 
     @classmethod
     def from_history_dict(cls, payload: dict[str, Any]) -> LLMMessage:
@@ -105,6 +131,10 @@ class LLMCompletionResult:
     duration_seconds: float | None = None
     provider_attempts: int = 1
     model_backend: str | None = None
+    stop_reason: LLMStopReason = "unknown"
+    provider_stop_reason: str | None = None
+    request_parameters: dict[str, Any] = field(default_factory=dict)
+    continuation: ProviderContinuation | None = field(default=None, repr=False)
 
 
 @dataclass(slots=True)
@@ -159,6 +189,9 @@ class LLMCallRecord:
     duration_seconds: float | None = None
     provider_attempts: int = 1
     model_backend: str | None = None
+    stop_reason: LLMStopReason = "unknown"
+    provider_stop_reason: str | None = None
+    request_parameters: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         usage = self.usage
@@ -177,6 +210,9 @@ class LLMCallRecord:
             "provider_request_id": self.provider_request_id,
             "duration_seconds": self.duration_seconds,
             "provider_attempts": self.provider_attempts,
+            "stop_reason": self.stop_reason,
+            "provider_stop_reason": self.provider_stop_reason,
+            "request_parameters": dict(self.request_parameters),
         }
 
     @classmethod
@@ -199,6 +235,11 @@ class LLMCallRecord:
             provider_request_id=_optional_text(payload.get("provider_request_id")),
             duration_seconds=float(duration) if isinstance(duration, (int, float)) and duration >= 0 else None,
             provider_attempts=max(1, _non_negative_int(payload.get("provider_attempts")) or 1),
+            stop_reason=stored_stop_reason(payload.get("stop_reason")),
+            provider_stop_reason=_optional_text(payload.get("provider_stop_reason")),
+            request_parameters=(
+                dict(payload["request_parameters"]) if isinstance(payload.get("request_parameters"), dict) else {}
+            ),
         )
 
     @classmethod
@@ -220,6 +261,9 @@ class LLMCallRecord:
             provider_request_id=completion.provider_request_id,
             duration_seconds=completion.duration_seconds,
             provider_attempts=max(1, completion.provider_attempts),
+            stop_reason=completion.stop_reason,
+            provider_stop_reason=completion.provider_stop_reason,
+            request_parameters=dict(completion.request_parameters),
         )
 
 
@@ -352,6 +396,22 @@ class LLMCallOptions:
     max_output_tokens: int | None = None
     context_finalization: bool = False
     metadata: dict[str, Any] = field(default_factory=dict)
+    continuation: ProviderContinuation | None = field(default=None, repr=False)
+    reasoning_token_budget: int | None = None
+
+
+def audit_request_parameters(
+    request: dict[str, Any], options: LLMCallOptions | None,
+) -> RequestParameterAudit:
+    requested = request_parameter_snapshot(request)
+    if options is not None:
+        for name in ("reasoning_effort", "reasoning_summary", "reasoning_token_budget"):
+            value = getattr(options, name)
+            if value is not None:
+                requested[name] = value
+        if options.response_format is not None and isinstance(options.response_format.get("type"), str):
+            requested["response_format"] = options.response_format["type"]
+    return RequestParameterAudit(requested=requested)
 
 
 class BaseLLMProvider(Protocol):

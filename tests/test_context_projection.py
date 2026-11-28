@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from agent_core.context_assembler import ContextAssembler
 from agent_core.context_planner import (
     LLMContextOverflowError,
     LLMContextPlanner,
@@ -14,15 +15,21 @@ from agent_core.context_planner import (
 from agent_core.context_projection import (
     LLMContextRequest,
     context_payload_message,
+    context_payloads_need_reader,
     context_requests_fit,
     prepare_llm_context,
 )
 from agent_core.llm.base import LLMCallOptions, LLMCompletionResult, LLMMessage, LLMToolCall
 from agent_core.llm_budget import run_budgeted_llm_call
+from agent_core.memory.thread_state import create_conversation_turn_block
+from agent_core.session_manager import SessionManager
+from agent_core.session_repo import SessionRepository
+from agent_core.settings import CoreSettings
 from agent_core.tool_artifacts import (
     JsonFileArtifactStore,
     ToolArtifactPolicy,
     ToolArtifactRuntime,
+    message_to_persistence_dict,
     tool_artifact_scope,
 )
 
@@ -55,6 +62,80 @@ def source_reference(messages: list[LLMMessage]) -> dict:
 
 def read_reference(runtime, reference) -> str:
     return runtime.store.read_all_text(namespace_id="tenant", artifact_id=reference["artifact_id"])
+
+
+def test_objective_survives_guidance_and_checkpoint_round_trip(runtime) -> None:
+    objective = "Find and report every matching result, including negative checks."
+    messages = [
+        LLMMessage(role="system", content="Follow the scope.", semantic_role="execution_constraints"),
+        LLMMessage(role="user", content=objective, semantic_role="objective"),
+        *exchange(0, size=200),
+        *exchange(1, size=20),
+        LLMMessage(role="user", content="Synthetic guidance " * 1000, semantic_role="runtime_guidance"),
+    ]
+    messages = [LLMMessage.from_history_dict(message_to_persistence_dict(message)) for message in messages]
+    policy = LLMContextPolicy(max_context_tokens=390, reserved_output_tokens=32, safety_margin_tokens=0)
+    with tool_artifact_scope(runtime), llm_context_scope(LLMContextPlanner(policy)):
+        projected, _ = prepare_llm_context(LLMContextRequest(messages=messages, purpose="resume"))
+
+    assert [message.content for message in projected if message.semantic_role == "objective"] == [objective]
+    assert any(message.tool_call_id == "call-1" for message in projected)
+    assert not any(message.content.startswith("Synthetic guidance") for message in projected)
+
+
+def test_oversized_objective_cannot_be_replaced_by_later_user_role_guidance(runtime) -> None:
+    messages = [
+        context_payload_message(role="user", payload={"objective": "Required " * 1000}, semantic_role="objective"),
+        LLMMessage(role="user", content="Short optional state.", semantic_role="runtime_guidance"),
+    ]
+    policy = LLMContextPolicy(max_context_tokens=300, reserved_output_tokens=32, safety_margin_tokens=0)
+    with tool_artifact_scope(runtime), llm_context_scope(LLMContextPlanner(policy)):
+        with pytest.raises(LLMContextOverflowError):
+            prepare_llm_context(LLMContextRequest(messages=messages, purpose="actor"))
+
+
+def test_text_history_archive_advertises_an_admissible_reader(runtime) -> None:
+    old_text = "ARCHIVED PRIOR OBSERVATION " * 550
+    messages = [
+        LLMMessage(role="user", content=old_text, semantic_role="history"),
+        LLMMessage(role="assistant", content="Previous response.", semantic_role="history"),
+        LLMMessage(role="user", content="Use the original prior observation.", semantic_role="objective"),
+    ]
+    policy = LLMContextPolicy(max_context_tokens=2400, reserved_output_tokens=128, safety_margin_tokens=0)
+    with tool_artifact_scope(runtime), llm_context_scope(LLMContextPlanner(policy)):
+        request = LLMContextRequest(messages=messages, purpose="actor", tools=[])
+        assert context_payloads_need_reader(request)
+        request.tools = runtime.tool_specs()
+        projected, _ = prepare_llm_context(request)
+    assert old_text in read_reference(runtime, source_reference(projected))
+    assert any("Retrieve the archived transcript" in message.content for message in projected)
+
+
+def test_soft_eviction_keeps_history_readable_across_turns(tmp_path, runtime) -> None:
+    repo = SessionRepository(tmp_path / "sessions" / "session.json")
+    manager = SessionManager(repo)
+    assembler = ContextAssembler(settings=CoreSettings(max_active_context_tokens=256), session_manager=manager)
+    marker = "A verified result was blank in slot 1."
+    with manager.session_scope("thread", namespace_id="tenant"):
+        for index in range(3):
+            text = marker if index == 0 else f"Prior turn {index}"
+            manager.append_context_block(create_conversation_turn_block(
+                turn_index=index,
+                user_message=LLMMessage(role="user", content=text + " x" * 2500).to_history_dict(),
+                assistant_message=LLMMessage(role="assistant", content="Acknowledged.").to_history_dict(),
+            ))
+        resolved = []
+        for run in (runtime, ToolArtifactRuntime(policy=runtime.policy, store=runtime.store,
+                                                namespace_id="tenant", run_id="different-run")):
+            with tool_artifact_scope(run):
+                assembly = assembler.assemble(base_messages=[], user_input="Reconsider all earlier slots.")
+                assert context_payloads_need_reader(LLMContextRequest(messages=assembly.messages, purpose="actor"))
+                archive = next(message for message in assembly.messages if message.metadata.get("context_archive_reference"))
+                resolved.append(json.loads(archive.content.splitlines()[-1])["artifact_id"])
+    assert resolved[0] == resolved[1]
+    assert marker in runtime.store.read_all_text(namespace_id="tenant", artifact_id=resolved[0])
+    with pytest.raises(FileNotFoundError):
+        runtime.store.read_all_text(namespace_id="other-tenant", artifact_id=resolved[0])
 
 
 def test_projection_archives_exchanges_and_preserves_checkpoint_input(runtime) -> None:

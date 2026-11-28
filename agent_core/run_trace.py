@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
@@ -113,7 +114,9 @@ class PromptBlock:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_message(cls, *, message: LLMMessage, index: int, is_last: bool) -> PromptBlock:
+    def from_message(
+        cls, *, message: LLMMessage, index: int, is_last: bool, include_content: bool = True,
+    ) -> PromptBlock:
         history_payload = message.to_history_dict()
         block_type = _classify_message(message=message, index=index, is_last=is_last)
         return cls(
@@ -121,13 +124,16 @@ class PromptBlock:
             type=block_type,
             title=_title_for_message(message=message, block_type=block_type, index=index),
             source="llm_messages",
-            content=history_payload,
+            content=history_payload if include_content else None,
             estimated_tokens=estimate_token_count([history_payload]),
+            redacted=not include_content,
             metadata={
                 "message_index": index,
                 "role": message.role,
                 "tool_call_count": len(message.tool_calls),
                 "has_tool_call_id": bool(message.tool_call_id),
+                "semantic_role": message.semantic_role,
+                "content_sha256": hashlib.sha256(message.content.encode()).hexdigest(),
             },
         )
 
@@ -187,12 +193,14 @@ class PromptSnapshot:
         messages: list[LLMMessage],
         context_window_tokens: int | None,
         extra_blocks: list[PromptBlock] | None = None,
+        include_content: bool = True,
     ) -> PromptSnapshot:
         blocks = [
             PromptBlock.from_message(
                 message=message,
                 index=index,
                 is_last=index == len(messages) - 1,
+                include_content=include_content,
             )
             for index, message in enumerate(messages)
         ]

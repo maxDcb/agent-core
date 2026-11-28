@@ -4,7 +4,7 @@ from typing import Literal, TypedDict
 
 from agent_core.execution_context import ExecutionContext
 from agent_core.investigation_state import InvestigationState
-from agent_core.llm.base import LLMMessage
+from agent_core.llm.base import LLMCallOptions, LLMMessage
 from agent_core.run_options import RunOptions
 from agent_core.run_trace import RunTrace
 from agent_core.turn_steps import ToolExecutionStepResult
@@ -34,6 +34,9 @@ class AgentGraphState(TypedDict):
     tool_step: ToolExecutionStepResult | None
     result: AgentTurnResult | None
     entrypoint: Literal["model", "after_tools"]
+    max_tool_calls: int
+    call_options: LLMCallOptions | None
+    options: RunOptions
 
 
 class AgentGraphUpdate(TypedDict, total=False):

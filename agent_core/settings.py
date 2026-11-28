@@ -75,6 +75,7 @@ class CoreSettings:
     memory_llm_model_backend: str | None = None
     langchain_tracing_enabled: bool = False
     agent_kernel_backend: str = "native"
+    capture_trace_payloads: bool = False
 
     def __post_init__(self) -> None:
         self.llm_budget = LLMBudget.from_any(self.llm_budget)

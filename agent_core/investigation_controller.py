@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any, Protocol
 
 from agent_core.agent_graph.state import build_graph_checkpoint, normalize_agent_kernel_backend
@@ -16,7 +17,13 @@ from agent_core.investigation_state import InvestigationState
 from agent_core.llm.base import LLMCallOptions, LLMCompletionResult, LLMMessage
 from agent_core.llm.errors import LLMProviderError
 from agent_core.logging_utils import get_logger, safe_preview
-from agent_core.output_contracts import StructuredOutputValidationError, parse_json_object, render_json_object
+from agent_core.output_contracts import (
+    StructuredOutputContract,
+    StructuredOutputValidationError,
+    parse_json_object,
+    render_json_object,
+)
+from agent_core.progress import ActionObservation, parse_action_arguments, record_action_progress
 from agent_core.run_options import RunOptions
 from agent_core.settings import CoreSettings
 from agent_core.structured_synthesizer import StructuredSynthesisRequest, StructuredSynthesizer
@@ -111,6 +118,14 @@ class ProviderFailureHandler(Protocol):
     def __call__(self, *, error: LLMProviderError, user_input: str, turn_index: int) -> AgentTurnResult: ...
 
 
+class CandidateReviewer(Protocol):
+    def __call__(
+        self, *, objective: str, content: str, messages: list[LLMMessage], tool_calls_used: int,
+        partial: bool = False, output: dict[str, Any] | None = None,
+        contract: StructuredOutputContract | None = None,
+    ) -> tuple[dict[str, Any], LLMMessage | None]: ...
+
+
 class TraceRecorder(Protocol):
     def __call__(
         self,
@@ -141,6 +156,7 @@ def with_investigation_guidance(
     guidance = LLMMessage(
         role="system",
         content=prompts.render_run_guidance(mode=options.mode),
+        semantic_role="runtime_guidance",
     )
     if messages and messages[-1].role == "user":
         return [*messages[:-1], guidance, messages[-1]]
@@ -169,6 +185,7 @@ class InvestigationController:
         handle_provider_failure: ProviderFailureHandler,
         record_event: TraceRecorder | None = None,
         prompt_set: InvestigationPromptSet | None = None,
+        review_candidate: CandidateReviewer | None = None,
     ) -> None:
         self.settings = settings
         self.structured_synthesizer = structured_synthesizer
@@ -180,6 +197,7 @@ class InvestigationController:
         self.record_exchange_reflection = record_exchange_reflection
         self.handle_provider_failure = handle_provider_failure
         self.record_event = record_event
+        self.review_candidate = review_candidate
         self.prompt_set = prompt_set or DEFAULT_INVESTIGATION_PROMPTS
 
     def _record_event(
@@ -298,6 +316,7 @@ class InvestigationController:
     ) -> AgentTurnResult:
         from agent_core.agent_graph.investigation import LangGraphInvestigationKernel
 
+        state.objective = pending.user_input
         if normalize_agent_kernel_backend(self.settings.agent_kernel_backend) == "langgraph":
             return LangGraphInvestigationKernel(self).resume_after_pending(
                 pending=pending,
@@ -320,6 +339,7 @@ class InvestigationController:
         )
         result, no_progress_iterations = self._reflect_and_decide_after_tools(
             user_input=pending.user_input,
+            context=context,
             turn_index=pending.turn_index,
             options=options,
             state=state,
@@ -403,6 +423,16 @@ class InvestigationController:
                     tool_calls_used=tool_calls_used,
                     stop_reason=_llm_failure_stop_reason(exc),
                     state=state,
+                )
+
+            if llm_response.stop_reason in {"output_truncation", "refusal", "continuation_required"}:
+                return self._attach_metadata(
+                    AgentTurnResult(
+                        status="completed", content=llm_response.content,
+                        metadata={"outcome": "partial_result" if llm_response.stop_reason == "output_truncation" else "inconclusive"},
+                    ),
+                    options=options, iterations_used=iterations_used, tool_calls_used=tool_calls_used,
+                    stop_reason=llm_response.stop_reason, state=state,
                 )
 
             assistant_message = LLMMessage(
@@ -527,6 +557,7 @@ class InvestigationController:
 
             terminal_result, no_progress_iterations = self._reflect_and_decide_after_tools(
                 user_input=user_input,
+                context=context,
                 turn_index=turn_index,
                 options=options,
                 state=state,
@@ -553,6 +584,7 @@ class InvestigationController:
         self,
         *,
         user_input: str,
+        context: ExecutionContext,
         turn_index: int,
         options: RunOptions,
         state: InvestigationState,
@@ -567,7 +599,24 @@ class InvestigationController:
                 messages=messages, iterations_used=iterations_used, tool_calls_used=tool_step.tool_calls_used,
                 stop_reason=tool_step.finalization_reason,
             ), no_progress_iterations
-        previous_fingerprint = state.progress_fingerprint()
+        proposed_calls = {
+            call.id: call for message in messages for call in message.tool_calls
+        }
+        observed = []
+        for index, message in enumerate(tool_step.tool_messages):
+            call = proposed_calls.get(message.tool_call_id or "")
+            descriptor = artifact_descriptor_from_message(message)
+            observed.append(ActionObservation(
+                tool=call.name if call is not None else "unknown",
+                arguments=parse_action_arguments(call.arguments_json) if call is not None else None,
+                status=tool_step.tool_statuses[index] if index < len(tool_step.tool_statuses) else "unknown",
+                content_sha256=(descriptor.sha256 if descriptor is not None else
+                                hashlib.sha256(message.content.encode()).hexdigest()),
+            ))
+        no_progress_iterations = record_action_progress(
+            metadata=state.metadata, context=context, observations=observed,
+            repeated_batches=no_progress_iterations, threshold=options.max_no_progress_iterations,
+        )
         try:
             reflection = self._synthesize_reflection(state=state, tool_step=tool_step, options=options)
         except LLMProviderError as exc:
@@ -611,7 +660,7 @@ class InvestigationController:
                     "error_preview": safe_preview(str(exc), limit=200),
                 },
             )
-            return None, no_progress_iterations + 1
+            return None, no_progress_iterations
         state.apply_reflection(reflection)
         artifact_ids = [
             descriptor.artifact_id
@@ -638,10 +687,6 @@ class InvestigationController:
                 "Failed to persist investigation reflection memory",
                 extra={"error_preview": safe_preview(str(exc), limit=200)},
             )
-        if state.progress_fingerprint() == previous_fingerprint:
-            no_progress_iterations += 1
-        else:
-            no_progress_iterations = 0
         self._record_event(
             event_type="reflection_completed",
             summary="Investigation reflection completed",
@@ -794,7 +839,7 @@ class InvestigationController:
             not reflection.should_continue and state.confidence >= options.min_confidence_to_answer
         ):
             return (
-                self._complete_turn(
+                self._complete_candidate_turn(
                     user_input=user_input,
                     turn_index=turn_index,
                     options=options,
@@ -820,21 +865,6 @@ class InvestigationController:
                     iterations_used=iterations_used,
                     tool_calls_used=tool_step.tool_calls_used,
                     stop_reason="max_tool_calls",
-                ),
-                no_progress_iterations,
-            )
-
-        if no_progress_iterations > 0 and no_progress_iterations >= options.max_no_progress_iterations:
-            return (
-                self._complete_with_budget_answer(
-                    user_input=user_input,
-                    turn_index=turn_index,
-                    options=options,
-                    state=state,
-                    messages=messages,
-                    iterations_used=iterations_used,
-                    tool_calls_used=tool_step.tool_calls_used,
-                    stop_reason="no_progress",
                 ),
                 no_progress_iterations,
             )
@@ -896,7 +926,7 @@ class InvestigationController:
         tool_calls_used: int,
     ) -> AgentTurnResult | None:
         if not options.require_final_critique:
-            return self._complete_turn(
+            return self._complete_candidate_turn(
                 user_input=user_input,
                 turn_index=turn_index,
                 options=options,
@@ -920,7 +950,7 @@ class InvestigationController:
         except LLMProviderError as exc:
             if exc.kind not in {"budget_exhausted", "context_overflow"}:
                 raise
-            return self._complete_turn(
+            return self._complete_candidate_turn(
                 user_input=user_input,
                 turn_index=turn_index,
                 options=options,
@@ -948,7 +978,7 @@ class InvestigationController:
                     "error_preview": safe_preview(str(exc), limit=200),
                 },
             )
-            return self._complete_turn(
+            return self._complete_candidate_turn(
                 user_input=user_input,
                 turn_index=turn_index,
                 options=options,
@@ -967,7 +997,7 @@ class InvestigationController:
             payload={"critique": critique.to_dict()},
         )
         if critique.approved:
-            return self._complete_turn(
+            return self._complete_candidate_turn(
                 user_input=user_input,
                 turn_index=turn_index,
                 options=options,
@@ -999,6 +1029,10 @@ class InvestigationController:
         )
         return None
 
+    def _complete_candidate_turn(self, **kwargs: Any) -> AgentTurnResult | None:
+        result = self._complete_turn(**kwargs, allow_repair=True)
+        return None if result.metadata.get("repair_requested") else result
+
     def _complete_turn(
         self,
         *,
@@ -1012,6 +1046,7 @@ class InvestigationController:
         tool_calls_used: int,
         stop_reason: str,
         fallback_complete: bool,
+        allow_repair: bool = False,
     ) -> AgentTurnResult:
         state.stop_reason = stop_reason
         final_metadata: dict[str, Any] = {}
@@ -1034,6 +1069,27 @@ class InvestigationController:
                 stop_reason=stop_reason,
                 fallback_complete=fallback_complete,
             )
+        if stop_reason == "ask_user":
+            final_metadata["outcome"] = "needs_input"
+        elif stop_reason == "blocked":
+            final_metadata["outcome"] = "inconclusive"
+        elif self.review_candidate is not None:
+            contract = options.final_output_contract
+            partial = not fallback_complete or stop_reason in {
+                "final_critique_unavailable", "final_critique_rejected", "decision_synthesis_unavailable",
+                "llm_context_exhausted", "llm_budget_exhausted",
+            }
+            metadata, feedback = self.review_candidate(
+                objective=user_input, content=final_content, messages=messages, tool_calls_used=tool_calls_used,
+                partial=partial, contract=contract, output=json.loads(final_content) if contract is not None else None,
+            )
+            if (
+                feedback is not None and allow_repair and iterations_used < options.max_iterations
+                and stop_reason not in {"llm_context_exhausted", "llm_budget_exhausted"}
+            ):
+                messages.append(feedback)
+                return AgentTurnResult(status="completed", content=final_content, metadata={"repair_requested": True})
+            final_metadata.update(metadata)
         self._record_event(
             event_type="investigation_completed",
             summary="Investigation completed",
@@ -1187,11 +1243,22 @@ class InvestigationController:
                 max_output_tokens=self.settings.llm_max_output_tokens,
                 metadata={**options.metadata, "mode": options.mode, "target": "investigation_final_response"},
             )
+        # The final payload binds the same exact objective, so older copies can
+        # be compacted while preserving their chronological position when they fit.
+        final_messages = [
+            replace(message, semantic_role="history")
+            if message.semantic_role == "objective" and message.content == user_input
+            else message
+            for message in messages
+        ]
         return LLMContextRequest(
             messages=[
-                *messages,
+                *final_messages,
                 LLMMessage(role="system", content=instruction),
-                context_payload_message(role="user", payload=payload, protected_fields=("original_user_request",)),
+                context_payload_message(
+                    role="user", payload=payload, protected_fields=("original_user_request",),
+                    semantic_role="objective",
+                ),
             ],
             tools=[],
             options=call_options,
@@ -1315,7 +1382,7 @@ class InvestigationController:
         state: InvestigationState,
         options: RunOptions,
     ) -> InvestigationState:
-        return self.structured_synthesizer.synthesize(
+        plan = self.structured_synthesizer.synthesize(
             request=StructuredSynthesisRequest(
                 target_name="investigation_initial_plan",
                 project_payload=True,
@@ -1327,6 +1394,13 @@ class InvestigationController:
                 options=self._call_options(options=options, target="investigation_initial_plan"),
             )
         )
+        plan.objective = user_input
+        plan.metadata = {}
+        for fact in plan.facts:
+            fact.source = "model_proposal"
+            fact.artifact_ref = None
+            fact.metadata = {"verified": False}
+        return plan
 
     def _synthesize_reflection(
         self,
@@ -1342,6 +1416,7 @@ class InvestigationController:
             else tool_step.tool_messages
         )
         payload = {
+            "objective": state.objective,
             "current_state": state.to_dict(),
             "tool_results": [
                 {
@@ -1371,6 +1446,7 @@ class InvestigationController:
             request=StructuredSynthesisRequest(
                 target_name="investigation_step_reflection",
                 project_payload=True,
+                protected_payload_fields=("objective",),
                 instructions=self.prompt_set.step_reflection,
                 output_format=StepReflection.create_template().to_dict(),
                 payload=payload,
@@ -1389,6 +1465,7 @@ class InvestigationController:
         tool_calls_used: int,
     ) -> InvestigationDecision:
         payload = {
+            "objective": state.objective,
             "current_state": state.to_dict(),
             "latest_reflection": reflection.to_dict(),
             "budgets": {
@@ -1403,6 +1480,7 @@ class InvestigationController:
             request=StructuredSynthesisRequest(
                 target_name="investigation_decision",
                 project_payload=True,
+                protected_payload_fields=("objective",),
                 instructions=self.prompt_set.decision,
                 output_format=InvestigationDecision.create_template().to_dict(),
                 payload=payload,
@@ -1422,9 +1500,10 @@ class InvestigationController:
             request=StructuredSynthesisRequest(
                 target_name="investigation_final_critique",
                 project_payload=True,
+                protected_payload_fields=("objective",),
                 instructions=self.prompt_set.final_critique,
                 output_format=FinalCritique.create_template().to_dict(),
-                payload={"current_state": state.to_dict(), "final_draft": final_draft},
+                payload={"objective": state.objective, "current_state": state.to_dict(), "final_draft": final_draft},
                 parser=FinalCritique.from_any,
                 options=self._call_options(options=options, target="investigation_final_critique"),
             )
@@ -1436,7 +1515,7 @@ class InvestigationController:
         if state.stop_reason:
             lines.append(f"Stop reason: {state.stop_reason}.")
         lines.append("")
-        lines.append("Established facts:")
+        lines.append("Provisional observations:")
         if state.facts:
             lines.extend(f"- {fact.summary}" for fact in state.facts)
         else:
@@ -1477,19 +1556,22 @@ class InvestigationController:
             "confidence": state.confidence,
             "stop_reason": state.stop_reason,
             "tool_artifact_ids": state.metadata.get("tool_artifact_ids", []),
+            "progress": state.metadata.get("latest_progress"),
         }
+        progress = state.metadata.get("latest_progress")
+        if isinstance(progress, dict) and progress.get("repeated_action_signal") is True:
+            state_payload["progress_feedback"] = "Recent actions repeated. Try a different approach if the objective remains open."
         state_message = context_payload_message(
-            role="system",
+            role="assistant",
             payload=state_payload,
             prefix="\n".join(
                 [
                     INVESTIGATION_STATE_MESSAGE_PREFIX,
-                    "This is the controller's current auditable state, not new user evidence.",
-                    "Use established facts, prioritize next actions, close evidence gaps, and respect risk notes.",
-                    "When next_actions is non-empty and an available tool can perform the next action within scope and budget, call that tool now. Do not produce a final answer instead of performing a required next action. Finalize only when no required next action remains or the state establishes that continuation is blocked, unsafe, unavailable, or over budget.",
-                    "Do not repeat completed actions unless verification requires it.",
+                    "These are provisional controller notes derived from model output and observed actions.",
+                    "Use the task objective and constraints to choose actions. Verify material claims against source evidence.",
                 ]
             ) + "\n",
+            semantic_role="runtime_guidance",
         )
         if messages and messages[-1].role == "user":
             return [*messages[:-1], state_message, messages[-1]]

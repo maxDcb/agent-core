@@ -34,6 +34,13 @@ _TOOL_EXECUTION_STATUSES = {
     "invalid_arguments",
     "execution_failed",
     "budget_exhausted",
+    "unknown_tool",
+    "constraint_failed",
+    "transient_failure",
+    "permanent_failure",
+    "timeout",
+    "cancelled",
+    "ambiguous_effect",
 }
 
 ArtifactMaterialization: TypeAlias = Literal["complete", "preview", "reference"]
@@ -612,22 +619,24 @@ class ToolArtifactRuntime:
         self.run_id = run_id
         self.usage = ToolArtifactUsage.from_any(usage)
         self._navigation_cache: OrderedDict[str, tuple[str, str, Any, int]] = OrderedDict()
-        self._context_references: OrderedDict[tuple[str, bool], dict[str, Any]] = OrderedDict()
+        self._context_references: OrderedDict[tuple[str | None, str, bool], dict[str, Any]] = OrderedDict()
 
-    def archive_context(self, content: str, *, persist: bool) -> dict[str, Any]:
+    def archive_context(self, content: str, *, persist: bool, thread_id: str | None = None) -> dict[str, Any]:
         """Archive exact context; admission probes never mutate the store or usage."""
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-        cached = self._context_references.get((digest, True)) or self._context_references.get((digest, persist))
+        owner = self.run_id if thread_id is None else f"history-{hashlib.sha256(thread_id.encode()).hexdigest()}"
+        cache_key = (thread_id, digest, persist)
+        cached = self._context_references.get((thread_id, digest, True)) or self._context_references.get(cache_key)
         if cached is not None:
             return dict(cached)
         descriptor = None
         if persist:
             descriptor = self.store.put_text(
                 namespace_id=self.namespace_id,
-                run_id=self.run_id,
-                tool_name="runtime_context",
+                run_id=owner,
+                tool_name="runtime_context" if thread_id is None else "conversation_history",
                 content=content,
-                metadata={"kind": "context_archive"},
+                metadata={"kind": "context_archive", "thread_id": thread_id},
                 deduplicate=True,
             )
             if descriptor.newly_created:
@@ -638,7 +647,7 @@ class ToolArtifactRuntime:
             "sha256": digest,
             "size_bytes": len(content.encode("utf-8")),
         }
-        self._context_references[(digest, persist)] = reference
+        self._context_references[cache_key] = reference
         while len(self._context_references) > 16:
             self._context_references.popitem(last=False)
         return dict(reference)

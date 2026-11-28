@@ -14,6 +14,12 @@ from agent_core.llm.base import (
     LLMUsageSummary,
 )
 from agent_core.llm.errors import LLMProviderError
+from agent_core.llm.provider_contracts import (
+    LLMStopReason,
+    ProviderCapabilities,
+    ProviderContinuation,
+    get_provider_capabilities,
+)
 from agent_core.llm.provider_factory import (
     LLMProviderConfig,
     build_memory_provider,
@@ -42,11 +48,14 @@ __all__ = [
     "LLMMessage",
     "LLMProviderConfig",
     "LLMProviderError",
+    "LLMStopReason",
     "LLMToolCall",
     "LLMToolDefinition",
     "LLMTokenUsage",
     "LLMUsageSummary",
     "PolicyEngine",
+    "ProviderCapabilities",
+    "ProviderContinuation",
     "ToolExecutionStatus",
     "ToolRegistry",
     "ToolResult",
@@ -54,6 +63,7 @@ __all__ = [
     "build_provider",
     "build_provider_from_config",
     "build_tool_definition",
+    "get_provider_capabilities",
     "load_prompt",
     "normalize_model_backend",
     "normalize_provider_name",

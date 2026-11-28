@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,6 +34,7 @@ class ExecutionContext:
     scope: ExecutionScope
     correlation: dict[str, Any]
     application_context: dict[str, Any]
+    run_context: RunContext | None = None
 
     @classmethod
     def from_run_context(cls, *, context: RunContext, settings: CoreSettings) -> ExecutionContext:
@@ -44,6 +47,7 @@ class ExecutionContext:
             scope=context.scope,
             correlation=dict(context.correlation),
             application_context=dict(context.application_context),
+            run_context=context,
         )
 
     def allowed_read_roots(self) -> list[Path]:
@@ -54,6 +58,19 @@ class ExecutionContext:
 
     def allowed_http_methods(self) -> list[str]:
         return effective_allowed_http_methods(self.settings, self.scope)
+
+    def scope_fingerprint(self) -> str:
+        bounds = [
+            self.namespace_id,
+            sorted(str(path) for path in self.allowed_read_roots()),
+            sorted(self.allowed_http_hosts()),
+            sorted(self.allowed_http_methods()),
+        ]
+        return hashlib.sha256(json.dumps(bounds, separators=(",", ":")).encode()).hexdigest()
+
+    def environment_revision(self, metadata: dict[str, Any] | None = None) -> str | None:
+        revision = (metadata or {}).get("environment_revision", self.application_context.get("environment_revision"))
+        return revision if isinstance(revision, str) and 0 < len(revision) <= 512 else None
 
     def is_path_allowed(self, candidate: Path) -> bool:
         candidate = candidate.resolve()

@@ -23,7 +23,7 @@ from agent_core.memory.journal import (
 )
 from agent_core.memory.thread_state import ThreadState
 from agent_core.run_trace import RunTrace
-from agent_core.session_repo import SessionRepository
+from agent_core.session_repo import SessionRepository, normalize_session_namespace
 from agent_core.types import SESSION_SCHEMA_VERSION, SessionState, build_empty_session_state, utc_now_iso
 
 logger = get_logger(__name__)
@@ -41,11 +41,13 @@ class SessionManager:
     def __init__(self, repo: SessionRepository, *, default_session_id: str = "default") -> None:
         self.repo = repo
         self._session_id_var: ContextVar[str] = ContextVar("session_id", default=default_session_id)
+        self._namespace_id_var: ContextVar[str | None] = ContextVar("session_namespace_id", default=None)
         self._state_var: ContextVar[SessionState | None] = ContextVar("session_state", default=None)
         self._scope_depth_var: ContextVar[int] = ContextVar("session_scope_depth", default=0)
         self._locks_guard = Lock()
-        self._session_locks: dict[str, RLock] = {}
+        self._session_locks: dict[tuple[str | None, str], RLock] = {}
         self._active_session_id = default_session_id
+        self._active_namespace_id: str | None = None
         self.activate_session(default_session_id)
 
     @property
@@ -55,12 +57,20 @@ class SessionManager:
         return self._active_session_id
 
     @property
+    def namespace_id(self) -> str | None:
+        if self._scope_depth_var.get() > 0:
+            return self._namespace_id_var.get()
+        return self._active_namespace_id
+
+    @property
     def state(self) -> SessionState:
         session_id = self.session_id
+        namespace_id = self.namespace_id
         state = self._state_var.get()
-        if state is None or self._session_id_var.get() != session_id:
+        if state is None or (self._session_id_var.get(), self._namespace_id_var.get()) != (session_id, namespace_id):
+            state = self.repo.load(session_id, namespace_id=namespace_id)
             self._session_id_var.set(session_id)
-            state = self.repo.load(session_id)
+            self._namespace_id_var.set(namespace_id)
             self._state_var.set(state)
         return state
 
@@ -68,24 +78,29 @@ class SessionManager:
     def state(self, value: SessionState) -> None:
         self._state_var.set(value)
 
-    def activate_session(self, session_id: str) -> None:
-        with self._locks_guard:
-            self._active_session_id = session_id
-
-        if session_id == self._session_id_var.get() and self._state_var.get() is not None:
+    def activate_session(self, session_id: str, *, namespace_id: str | None = None) -> None:
+        namespace_id = normalize_session_namespace(namespace_id)
+        current = (self._session_id_var.get(), self._namespace_id_var.get())
+        if current == (session_id, namespace_id) and self._state_var.get() is not None:
+            with self._locks_guard:
+                self._active_session_id, self._active_namespace_id = session_id, namespace_id
             logger.trace("Session already active", extra={"session_id": session_id})
             return
 
         # Session switching is explicit so the storage layer can later move from JSON files to SQLite cleanly.
+        state = self.repo.load(session_id, namespace_id=namespace_id)
+        with self._locks_guard:
+            self._active_session_id, self._active_namespace_id = session_id, namespace_id
         self._session_id_var.set(session_id)
-        self.state = self.repo.load(session_id)
+        self._namespace_id_var.set(namespace_id)
+        self.state = state
         logger.info(
             "Activated session",
             extra={"session_id": session_id, "context_block_count": len(self.state.get("context_blocks", []))},
         )
 
     @contextmanager
-    def session_scope(self, session_id: str) -> Iterator[None]:
+    def session_scope(self, session_id: str, *, namespace_id: str | None = None) -> Iterator[None]:
         """Bind the active session to the current execution context.
 
         A shared SessionManager can be used by concurrent requests. Each
@@ -96,7 +111,9 @@ class SessionManager:
         """
 
         depth = self._scope_depth_var.get()
-        if depth > 0 and self.session_id == session_id:
+        namespace_id = normalize_session_namespace(namespace_id)
+        identity = (session_id, namespace_id)
+        if depth > 0 and (self.session_id, self.namespace_id) == identity:
             depth_token = self._scope_depth_var.set(depth + 1)
             try:
                 yield
@@ -104,42 +121,39 @@ class SessionManager:
                 self._scope_depth_var.reset(depth_token)
             return
 
-        previous_context_session_id = self._session_id_var.get()
+        previous_identity = (self._session_id_var.get(), self._namespace_id_var.get())
         previous_context_state = self._state_var.get()
-        lock = self._lock_for_session(session_id)
-        lock.acquire()
-        session_token = self._session_id_var.set(session_id)
-        state_token = self._state_var.set(self.repo.load(session_id))
-        depth_token = self._scope_depth_var.set(1)
-        try:
-            logger.trace("Entered session scope", extra={"session_id": session_id})
-            yield
-        finally:
-            scoped_state = self._state_var.get()
-            self._scope_depth_var.reset(depth_token)
-            self._state_var.reset(state_token)
-            self._session_id_var.reset(session_token)
-            if (
-                previous_context_session_id == session_id
-                and previous_context_state is not None
-                and scoped_state is not None
-            ):
-                self._session_id_var.set(session_id)
-                self._state_var.set(scoped_state)
-            lock.release()
-            logger.trace("Exited session scope", extra={"session_id": session_id})
+        lock = self._lock_for_session(session_id, namespace_id)
+        with lock, self.repo.acquire_session(session_id, namespace_id=namespace_id):
+            state = self.repo.load(session_id, namespace_id=namespace_id)
+            session_token = self._session_id_var.set(session_id)
+            namespace_token = self._namespace_id_var.set(namespace_id)
+            state_token = self._state_var.set(state)
+            depth_token = self._scope_depth_var.set(1)
+            try:
+                logger.trace("Entered session scope", extra={"session_id": session_id})
+                yield
+            finally:
+                scoped_state = self._state_var.get()
+                self._scope_depth_var.reset(depth_token)
+                self._state_var.reset(state_token)
+                self._namespace_id_var.reset(namespace_token)
+                self._session_id_var.reset(session_token)
+                if previous_identity == identity and previous_context_state is not None and scoped_state is not None:
+                    self._state_var.set(scoped_state)
+                logger.trace("Exited session scope", extra={"session_id": session_id})
 
-    def reset_session(self, session_id: str) -> None:
-        with self.session_scope(session_id):
+    def reset_session(self, session_id: str, *, namespace_id: str | None = None) -> None:
+        with self.session_scope(session_id, namespace_id=namespace_id):
             self.reset()
 
-    def load_run_trace_for_session(self, session_id: str, run_id: str) -> dict[str, object] | None:
-        with self.session_scope(session_id):
-            return self.load_run_trace(run_id)
+    def load_run_trace_for_session(
+        self, session_id: str, run_id: str, *, namespace_id: str | None = None,
+    ) -> dict[str, object] | None:
+        return self.repo.load_run_trace(session_id, run_id, namespace_id=namespace_id)
 
-    def list_run_traces_for_session(self, session_id: str) -> list[dict[str, object]]:
-        with self.session_scope(session_id):
-            return self.list_run_traces()
+    def list_run_traces_for_session(self, session_id: str, *, namespace_id: str | None = None) -> list[dict[str, object]]:
+        return self.repo.list_run_traces(session_id, namespace_id=namespace_id)
 
     def get_state(self) -> SessionState:
         logger.trace("Returning current session state")
@@ -442,23 +456,30 @@ class SessionManager:
 
     def reset(self) -> None:
         logger.info("Resetting session state", extra={"session_id": self.session_id})
-        self.state = build_empty_session_state(
+        previous_state = self.state
+        new_state = build_empty_session_state(
             session_id=self.session_id,
             storage_backend=self.repo.storage_backend,
         )
-        self._save()
+        new_state["meta"]["revision"] = previous_state.get("meta", {}).get("revision", 0)
+        self.state = new_state
+        try:
+            self._save()
+        except Exception:
+            self.state = previous_state
+            raise
 
     def save_run_trace(self, trace: RunTrace | dict[str, object]) -> None:
         payload = trace.to_dict() if isinstance(trace, RunTrace) else dict(trace)
         session_id = payload.get("session_id")
         target_session_id = session_id if isinstance(session_id, str) and session_id else self.session_id
-        self.repo.save_run_trace(target_session_id, payload)
+        self.repo.save_run_trace(target_session_id, payload, namespace_id=self.namespace_id)
 
     def load_run_trace(self, run_id: str) -> dict[str, object] | None:
-        return self.repo.load_run_trace(self.session_id, run_id)
+        return self.repo.load_run_trace(self.session_id, run_id, namespace_id=self.namespace_id)
 
     def list_run_traces(self) -> list[dict[str, object]]:
-        return self.repo.list_run_traces(self.session_id)
+        return self.repo.list_run_traces(self.session_id, namespace_id=self.namespace_id)
 
     def _save(self) -> None:
         # Session metadata is maintained centrally here so callers do not need
@@ -468,7 +489,10 @@ class SessionManager:
         meta["storage_backend"] = self.repo.storage_backend
         meta["schema_version"] = SESSION_SCHEMA_VERSION
         meta["updated_at"] = utc_now_iso()
-        self.repo.save(self.session_id, self.state)
+        if self.namespace_id is None:
+            self.repo.save(self.session_id, self.state)
+        else:
+            self.repo.save(self.session_id, self.state, namespace_id=self.namespace_id)
 
     def _commit_context_block_with_exchange(
         self,
@@ -534,10 +558,11 @@ class SessionManager:
     def _store_context_blocks(self, blocks: list[ContextBlock]) -> None:
         self.state["context_blocks"] = [block.to_dict() for block in blocks]
 
-    def _lock_for_session(self, session_id: str) -> RLock:
+    def _lock_for_session(self, session_id: str, namespace_id: str | None) -> RLock:
+        key = (namespace_id, session_id)
         with self._locks_guard:
-            lock = self._session_locks.get(session_id)
+            lock = self._session_locks.get(key)
             if lock is None:
                 lock = RLock()
-                self._session_locks[session_id] = lock
+                self._session_locks[key] = lock
             return lock

@@ -21,13 +21,23 @@ from agent_core.llm.base import (
     LLMMessage,
     LLMToolCall,
     LLMToolDefinition,
+    audit_request_parameters,
     provider_request_id,
     publish_llm_completion,
     token_usage_from_openai_response,
 )
 from agent_core.llm.errors import LLMProviderError
 from agent_core.llm.openai_compat import create_chat_completion_with_adaptive_retry
-from agent_core.llm.openai_request_policy import OpenAIChatRequestNormalizer, OpenAIModelCapabilityResolver
+from agent_core.llm.openai_request_policy import (
+    OpenAIChatRequestNormalizer,
+    OpenAIModelCapabilityResolver,
+    describe_openai_chat_capabilities,
+)
+from agent_core.llm.provider_contracts import (
+    ProviderCapabilities,
+    normalize_provider_stop_reason,
+    provider_rejection_reason,
+)
 from agent_core.logging_utils import get_logger
 
 logger = get_logger(__name__)
@@ -100,6 +110,9 @@ class OpenAIProvider:
             extra={"api_key_configured": self.api_key_configured, "timeout_seconds": self.timeout_seconds},
         )
 
+    def describe_capabilities(self, *, model: str | None = None) -> ProviderCapabilities:
+        return describe_openai_chat_capabilities(self.capability_resolver, model=model, parallel_tool_calls=False)
+
     def complete_text(
         self,
         *,
@@ -111,14 +124,16 @@ class OpenAIProvider:
         # This method is meant for internal, non-agentic completions such as prompt summarization,
         # working-memory synthesis, or report condensation. It does not expose any tools.
         started_at = time.monotonic()
-        response, provider_attempts = self._create_chat_completion(
+        response, provider_attempts, request_parameters = self._create_chat_completion(
             messages=messages,
             model=model,
             temperature=temperature,
             tools=None,
             options=options,
         )
-        message = response.choices[0].message
+        choice = response.choices[0]
+        message = choice.message
+        provider_stop_reason = getattr(choice, "finish_reason", None)
         logger.debug(
             "Received text-only completion response",
             extra={"content_length": len(message.content or "")},
@@ -133,6 +148,13 @@ class OpenAIProvider:
                 provider_request_id=provider_request_id(response),
                 duration_seconds=round(time.monotonic() - started_at, 3),
                 provider_attempts=provider_attempts,
+                stop_reason=normalize_provider_stop_reason(
+                    provider_stop_reason,
+                    has_tool_calls=bool(getattr(message, "tool_calls", None)),
+                    refused=bool(getattr(message, "refusal", None)),
+                ),
+                provider_stop_reason=provider_stop_reason,
+                request_parameters=request_parameters,
             ),
             purpose=_call_purpose(options, default="text"),
         )
@@ -149,14 +171,16 @@ class OpenAIProvider:
         # This method is the main assistant path. It allows the model to request tools and is used
         # by the interactive runtime loop in the orchestrator.
         started_at = time.monotonic()
-        response, provider_attempts = self._create_chat_completion(
+        response, provider_attempts, request_parameters = self._create_chat_completion(
             messages=messages,
             model=model,
             temperature=temperature,
             tools=tools,
             options=options,
         )
-        message = response.choices[0].message
+        choice = response.choices[0]
+        message = choice.message
+        provider_stop_reason = getattr(choice, "finish_reason", None)
         tool_calls: list[LLMToolCall] = []
 
         if getattr(message, "tool_calls", None):
@@ -184,6 +208,13 @@ class OpenAIProvider:
                 provider_request_id=provider_request_id(response),
                 duration_seconds=round(time.monotonic() - started_at, 3),
                 provider_attempts=provider_attempts,
+                stop_reason=normalize_provider_stop_reason(
+                    provider_stop_reason,
+                    has_tool_calls=bool(tool_calls),
+                    refused=bool(getattr(message, "refusal", None)),
+                ),
+                provider_stop_reason=provider_stop_reason,
+                request_parameters=request_parameters,
             ),
             purpose=_call_purpose(options, default="tool_loop"),
         )
@@ -196,7 +227,7 @@ class OpenAIProvider:
         temperature: float,
         tools: list[LLMToolDefinition] | None,
         options: LLMCallOptions | None = None,
-    ) -> tuple[Any, int]:
+    ) -> tuple[Any, int, dict[str, Any]]:
         if not self.api_key_configured:
             raise LLMProviderError(
                 kind="configuration_error",
@@ -223,7 +254,9 @@ class OpenAIProvider:
                     request["max_tokens"] = options.max_output_tokens
                 if options.reasoning_effort:
                     request["reasoning_effort"] = options.reasoning_effort
+            audit = audit_request_parameters(request, options)
             normalization = self.request_normalizer.normalize(request)
+            audit.adaptations = normalization.changes
             request = normalization.request
             for change in normalization.changes:
                 logger.debug("Adjusted OpenAI chat completion request", extra={"model": model, "change": change})
@@ -268,6 +301,8 @@ class OpenAIProvider:
                 capability_resolver=self.capability_resolver,
                 response_format_fallback=options.response_format_fallback if options is not None else None,
                 on_attempt=count_attempt,
+                on_request=audit.record_effective,
+                request_timeout_seconds=self.timeout_seconds,
             )
             choices = getattr(response, "choices", None) or []
             message = choices[0].message if choices else None
@@ -300,6 +335,7 @@ class OpenAIProvider:
                 kind="request_error",
                 user_message="The assistant could not reach the LLM provider. Check network access and try again.",
                 detail=str(exc),
+                stop_reason="timeout" if isinstance(exc, APITimeoutError) else "transport_failure",
             ) from exc
         except RateLimitError as exc:
             logger.exception(
@@ -312,6 +348,7 @@ class OpenAIProvider:
                 detail=str(exc),
             ) from exc
         except (BadRequestError, APIStatusError) as exc:
+            stop_reason = provider_rejection_reason(exc)
             logger.exception(
                 "OpenAI request was rejected by the API",
                 extra={
@@ -321,7 +358,8 @@ class OpenAIProvider:
                 },
             )
             raise LLMProviderError(
-                kind="request_error",
+                kind="context_overflow" if stop_reason == "context_exhaustion" else "request_error",
+                stop_reason=stop_reason,
                 user_message="The LLM provider rejected the request. Review the model configuration and request payload.",
                 detail=str(exc),
             ) from exc
@@ -335,6 +373,8 @@ class OpenAIProvider:
                 user_message="The LLM provider failed unexpectedly. Try again after checking the provider configuration.",
                 detail=str(exc),
             ) from exc
+        except LLMProviderError:
+            raise
         except Exception as exc:
             logger.exception(
                 "Unexpected non-OpenAI provider error",
@@ -353,11 +393,11 @@ class OpenAIProvider:
                 user_message="The LLM provider returned an unusable response.",
                 detail="Response contained no choices",
             )
-        return response, provider_attempts
+        return response, provider_attempts, audit.to_dict(reported_model=getattr(response, "model", None))
 
     def _get_client(self) -> OpenAI:
         if self.client is None:
-            self.client = OpenAI(api_key=self.api_key, timeout=self.timeout_seconds)
+            self.client = OpenAI(api_key=self.api_key, timeout=self.timeout_seconds, max_retries=0)
         return self.client
 
     def _to_openai_message(self, message: LLMMessage) -> dict[str, Any]:

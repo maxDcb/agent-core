@@ -25,11 +25,21 @@ from agent_core.llm.base import (
     LLMTokenUsage,
     LLMToolCall,
     LLMToolDefinition,
+    audit_request_parameters,
     publish_llm_completion,
 )
 from agent_core.llm.errors import LLMProviderError
 from agent_core.llm.openai_compat import invoke_openai_request_with_adaptive_retry
-from agent_core.llm.openai_request_policy import OpenAIChatRequestNormalizer, OpenAIModelCapabilityResolver
+from agent_core.llm.openai_request_policy import (
+    OpenAIChatRequestNormalizer,
+    OpenAIModelCapabilityResolver,
+    describe_openai_chat_capabilities,
+)
+from agent_core.llm.provider_contracts import (
+    ProviderCapabilities,
+    normalize_provider_stop_reason,
+    provider_rejection_reason,
+)
 from agent_core.logging_utils import get_logger
 
 logger = get_logger(__name__)
@@ -70,6 +80,7 @@ class LangChainAzureOpenAIProvider:
         self.tracing_enabled = bool(tracing_enabled)
         self.capability_resolver = capability_resolver or OpenAIModelCapabilityResolver()
         self.request_normalizer = OpenAIChatRequestNormalizer(self.capability_resolver)
+        self._controls_transport = chat_model_factory is None
         self._chat_model_factory = chat_model_factory or self._build_chat_model
         self._chat_models: dict[str, Any] = {}
 
@@ -82,6 +93,14 @@ class LangChainAzureOpenAIProvider:
                 "timeout_seconds": self.timeout_seconds,
                 "tracing_enabled": self.tracing_enabled,
             },
+        )
+
+    def describe_capabilities(self, *, model: str | None = None) -> ProviderCapabilities:
+        return describe_openai_chat_capabilities(
+            self.capability_resolver,
+            model=model,
+            parallel_tool_calls=True,
+            controlled_transport=self._controls_transport,
         )
 
     def complete_text(
@@ -130,7 +149,7 @@ class LangChainAzureOpenAIProvider:
         purpose: str,
     ) -> LLMCompletionResult:
         started_at = time.monotonic()
-        response, provider_attempts = self._invoke(
+        response, provider_attempts, request_parameters = self._invoke(
             messages=messages,
             tools=tools,
             model=model,
@@ -138,6 +157,7 @@ class LangChainAzureOpenAIProvider:
             options=options,
         )
         tool_calls = self._tool_calls_from_message(response) if tools is not None else []
+        provider_stop_reason = response.response_metadata.get("finish_reason")
         result = LLMCompletionResult(
             content=self._message_text(response),
             tool_calls=tool_calls,
@@ -148,6 +168,13 @@ class LangChainAzureOpenAIProvider:
             provider_request_id=self._provider_request_id(response),
             duration_seconds=round(time.monotonic() - started_at, 3),
             provider_attempts=provider_attempts,
+            stop_reason=normalize_provider_stop_reason(
+                provider_stop_reason,
+                has_tool_calls=bool(tool_calls) or bool(response.tool_calls),
+                refused=bool(response.additional_kwargs.get("refusal")),
+            ),
+            provider_stop_reason=provider_stop_reason if isinstance(provider_stop_reason, str) else None,
+            request_parameters=request_parameters,
         )
         logger.debug(
             "Received LangChain Azure OpenAI completion response",
@@ -163,7 +190,7 @@ class LangChainAzureOpenAIProvider:
         model: str,
         temperature: float,
         options: LLMCallOptions | None,
-    ) -> tuple[AIMessage, int]:
+    ) -> tuple[AIMessage, int, dict[str, Any]]:
         self._validate_configuration()
         request: dict[str, Any] = {
             "model": model,
@@ -182,7 +209,9 @@ class LangChainAzureOpenAIProvider:
             if options.reasoning_effort:
                 request["reasoning_effort"] = options.reasoning_effort
 
+        audit = audit_request_parameters(request, options)
         normalization = self.request_normalizer.normalize(request)
+        audit.adaptations = normalization.changes
         request = normalization.request
         for change in normalization.changes:
             logger.debug(
@@ -215,6 +244,9 @@ class LangChainAzureOpenAIProvider:
                 capability_resolver=self.capability_resolver,
                 response_format_fallback=options.response_format_fallback if options is not None else None,
                 on_attempt=count_attempt,
+                on_request=audit.record_effective,
+                request_timeout_seconds=self.timeout_seconds if self._controls_transport else None,
+                account_transport_requests=self._controls_transport,
             )
         except AuthenticationError as exc:
             logger.exception("LangChain Azure OpenAI authentication failed")
@@ -229,6 +261,7 @@ class LangChainAzureOpenAIProvider:
                 kind="request_error",
                 user_message="The assistant could not reach Azure OpenAI. Check network access and try again.",
                 detail=str(exc),
+                stop_reason="timeout" if isinstance(exc, APITimeoutError) else "transport_failure",
             ) from exc
         except RateLimitError as exc:
             logger.exception("LangChain Azure OpenAI request was rate limited")
@@ -238,9 +271,11 @@ class LangChainAzureOpenAIProvider:
                 detail=str(exc),
             ) from exc
         except (BadRequestError, APIStatusError) as exc:
+            stop_reason = provider_rejection_reason(exc)
             logger.exception("LangChain Azure OpenAI request was rejected by the API")
             raise LLMProviderError(
-                kind="request_error",
+                kind="context_overflow" if stop_reason == "context_exhaustion" else "request_error",
+                stop_reason=stop_reason,
                 user_message="Azure OpenAI rejected the request. Review the deployment name, API version, and payload.",
                 detail=str(exc),
             ) from exc
@@ -267,7 +302,7 @@ class LangChainAzureOpenAIProvider:
                 user_message="Azure OpenAI returned an unusable response.",
                 detail=f"LangChain returned {type(response).__name__}, expected AIMessage",
             )
-        return response, provider_attempts
+        return response, provider_attempts, audit.to_dict(reported_model=response.response_metadata.get("model_name"))
 
     def _invoke_request(self, request: dict[str, Any]) -> AIMessage:
         deployment = str(request.pop("model"))

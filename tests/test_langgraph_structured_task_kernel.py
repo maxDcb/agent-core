@@ -111,7 +111,11 @@ def test_native_and_langgraph_structured_kernels_have_the_same_result_and_checkp
         )
         outcomes[backend] = result.to_dict()
         for history_item in outcomes[backend]["tool_history"]:
-            history_item.pop("artifact_id", None)
+            for key in ("artifact_id", "operation_id", "duration_seconds"):
+                history_item.pop(key, None)
+        assert result.metadata["candidate_id"] == result.metadata["acceptance"]["candidate_id"]
+        outcomes[backend]["metadata"].pop("candidate_id")
+        outcomes[backend]["metadata"]["acceptance"].pop("candidate_id")
         checkpoint_phases[backend] = phases
         assert runner._kernel.backend == backend
 

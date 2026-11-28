@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import hashlib
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict
 from inspect import Parameter, signature
+from time import monotonic, time
 from typing import Any
 from uuid import uuid4
 
+from agent_core.acceptance import AcceptancePolicy, evaluate_candidate, repair_feedback
 from agent_core.agent_graph.direct import build_direct_turn_kernel
 from agent_core.context_planner import (
     LLMContextPlanner,
@@ -15,17 +20,29 @@ from agent_core.context_planner import (
     active_llm_context_planner,
     llm_context_scope,
 )
-from agent_core.context_projection import LLMContextRequest, context_payloads_need_reader, context_requests_fit
+from agent_core.context_projection import LLMContextRequest, context_requests_fit
 from agent_core.conversation_state import (
     build_conversation_state_view,
     build_turn_memory_context_view,
 )
 from agent_core.domain_hooks import DomainHooks
+from agent_core.evidence import (
+    EVIDENCE_TOOL_NAME,
+    EvidencePolicy,
+    active_evidence_ids,
+    record_tool_evidence,
+)
 from agent_core.execution_context import (
     ExecutionContext,
     effective_allowed_http_hosts,
     effective_allowed_http_methods,
     effective_allowed_read_roots,
+)
+from agent_core.execution_journal import (
+    ExecutionJournal,
+    SqliteExecutionJournal,
+    execution_journal_scope,
+    record_execution_event,
 )
 from agent_core.investigation_controller import InvestigationController, with_investigation_guidance
 from agent_core.investigation_models import StepReflection
@@ -36,9 +53,12 @@ from agent_core.llm.errors import LLMProviderError
 from agent_core.llm_budget import (
     LLMBudget,
     LLMBudgetController,
+    LLMBudgetExceededError,
     LLMBudgetUsage,
     active_llm_budget_controller,
     llm_budget_scope,
+    model_continuation_scope,
+    provider_deadline_scope,
     run_budgeted_llm_call,
 )
 from agent_core.logging_utils import get_logger, safe_preview
@@ -55,6 +75,7 @@ from agent_core.memory.thread_state import (
     create_conversation_turn_block,
     create_tool_exchange_block,
 )
+from agent_core.output_contracts import StructuredOutputContract
 from agent_core.policy_engine import PolicyEngine
 from agent_core.prompt_builder import PromptBuilder
 from agent_core.run_context import RunContext
@@ -64,7 +85,6 @@ from agent_core.session_manager import SessionManager
 from agent_core.settings import CoreSettings
 from agent_core.structured_synthesizer import StructuredSynthesizer
 from agent_core.tool_artifacts import (
-    READ_ARTIFACT_TOOL_NAME,
     ArtifactStore,
     JsonFileArtifactStore,
     ToolArtifactPolicy,
@@ -75,6 +95,7 @@ from agent_core.tool_artifacts import (
     message_to_persistence_dict,
     tool_artifact_scope,
 )
+from agent_core.tool_dispatch import dispatch_tool, visible_tool_specs
 from agent_core.tool_registry import ToolRegistry
 from agent_core.turn_steps import PendingResumeState, ToolExecutionStepResult
 from agent_core.types import AgentTurnResult, ToolExecutionStatus
@@ -105,11 +126,20 @@ class AgentOrchestrator:
         policy_engine: PolicyEngine,
         domain_hooks: DomainHooks | None = None,
         artifact_store: ArtifactStore | None = None,
+        acceptance: AcceptancePolicy | None = None,
+        journal: ExecutionJournal | None = None,
+        evidence_policy: EvidencePolicy | None = None,
     ) -> None:
         self.settings = settings
         self.provider = provider
         self.memory_provider = memory_provider if memory_provider is not None else provider
         self.registry = registry
+        self.acceptance = acceptance
+        self.journal = journal or SqliteExecutionJournal(settings.session_file.resolve().parent / "execution.sqlite3")
+        self.evidence_policy = evidence_policy
+        self._deadline_timestamp: ContextVar[float | None] = ContextVar("conversation_deadline", default=None)
+        if registry.get_tool(EVIDENCE_TOOL_NAME) is not None:
+            raise ValueError(f"Tool name is reserved by agent-core: {EVIDENCE_TOOL_NAME}")
         self.session_manager = session_manager
         self.policy_engine = policy_engine
         self.domain_hooks = domain_hooks or DomainHooks()
@@ -185,7 +215,7 @@ class AgentOrchestrator:
     def _start_run_trace(
         self,
         *,
-        namespace_id: str,
+        session_id: str,
         run_id: str,
         run_options: RunOptions,
         messages: list[LLMMessage],
@@ -193,11 +223,18 @@ class AgentOrchestrator:
     ) -> RunTrace:
         return RunTrace.start(
             run_id=run_id,
-            session_id=namespace_id,
+            session_id=session_id,
             mode=run_options.mode,
             turn_index=turn_index,
             options={
-                "run_options": asdict(run_options),
+                "run_options": (
+                    asdict(run_options) if self.settings.capture_trace_payloads else {
+                        "mode": run_options.mode,
+                        "max_tool_calls": run_options.max_tool_calls,
+                        "max_iterations": run_options.max_iterations,
+                        "deadline_seconds": run_options.deadline_seconds,
+                    }
+                ),
                 "agent_kernel_backend": self._direct_turn_kernel.backend,
                 "model": self.settings.model,
                 "max_active_context_tokens": self.settings.max_active_context_tokens,
@@ -206,6 +243,7 @@ class AgentOrchestrator:
             prompt_snapshot=PromptSnapshot.from_messages(
                 messages=messages,
                 context_window_tokens=self.settings.max_active_context_tokens,
+                include_content=self.settings.capture_trace_payloads,
             ),
         )
 
@@ -221,6 +259,16 @@ class AgentOrchestrator:
     ) -> None:
         if trace is None:
             return
+        if payload and not self.settings.capture_trace_payloads:
+            payload = {
+                key: value for key, value in payload.items()
+                if value is None or isinstance(value, (bool, int, float))
+                or key in {
+                    "kind", "status", "mode", "provider", "model", "model_backend",
+                    "provider_request_id", "tool_name", "tool_names", "tool_statuses", "tool_calls",
+                    "usage", "graph", "backend", "resume_node", "target", "metadata_keys",
+                }
+            }
         trace.add_event(
             event_type=event_type,
             summary=summary,
@@ -256,7 +304,25 @@ class AgentOrchestrator:
             result.metadata = {**result.metadata, **artifact_runtime.to_metadata()}
         if expose_trace_id:
             result.metadata = {**result.metadata, "run_trace_id": trace.run_id}
-        event_type = "run_completed" if result.status == "completed" else "run_pending"
+        failed = result.metadata.get("outcome") == "failed"
+        event_type = "run_failed" if failed else "run_completed" if result.status == "completed" else "run_pending"
+        acceptance = result.metadata.get("acceptance")
+        reason = result.metadata.get("termination_reason")
+        if not reason and isinstance(acceptance, dict):
+            reason = (
+                "acceptance_satisfied" if result.metadata.get("outcome") == "verified_success"
+                else "acceptance_rejected" if acceptance.get("verdict") == "rejected" else None
+            )
+        record_execution_event(
+            "run.pending" if result.is_pending else "run.terminated",
+            {
+                "status": "failed" if failed else "pending" if result.is_pending else "completed",
+                "outcome": None if result.is_pending else result.metadata.get("outcome", "unverified_result"),
+                "reason": reason or result.metadata.get("stop_reason"),
+                "candidate_id": result.metadata.get("candidate_id"),
+                "pending_id": result.pending_id,
+            },
+        )
         self._record_trace_event(
             trace,
             event_type=event_type,
@@ -267,21 +333,30 @@ class AgentOrchestrator:
                 "metadata_keys": sorted(result.metadata.keys()),
             },
         )
-        trace.complete(status=result.status, final_metadata=result.metadata)
+        final_metadata: dict[str, Any] = result.metadata if self.settings.capture_trace_payloads else {
+            key: result.metadata[key]
+            for key in ("mode", "stop_reason", "outcome", "candidate_id", "iterations_used", "tool_calls_used", "run_trace_id")
+            if key in result.metadata
+        }
+        trace.complete(status="failed" if failed else result.status, final_metadata=final_metadata)
         self._save_run_trace_safely(trace)
         return result
 
     def _fail_run_trace(self, trace: RunTrace, exc: Exception) -> None:
+        details = {"exception_type": type(exc).__name__}
+        if self.settings.capture_trace_payloads:
+            details["error_preview"] = safe_preview(str(exc), limit=300)
+        record_execution_event(
+            "run.terminated",
+            {"status": "failed", "outcome": "failed", "reason": "runtime_error", **details},
+        )
         self._record_trace_event(
             trace,
             event_type="run_failed",
             summary="Run failed with an unhandled exception",
-            payload={"exception_type": type(exc).__name__, "error_preview": safe_preview(str(exc), limit=300)},
+            payload=details,
         )
-        trace.complete(
-            status="failed",
-            final_metadata={"exception_type": type(exc).__name__, "error_preview": safe_preview(str(exc), limit=300)},
-        )
+        trace.complete(status="failed", final_metadata=details)
         self._save_run_trace_safely(trace)
 
     def _refresh_memory_after_turn(
@@ -571,8 +646,9 @@ class AgentOrchestrator:
             tool_names.append(tool_call.name)
             tool_statuses.append("budget_exhausted")
             try:
-                arguments = json.loads(tool_call.arguments_json or "{}")
-            except json.JSONDecodeError:
+                decoded = json.loads(tool_call.arguments_json or "{}")
+                arguments = decoded if isinstance(decoded, dict) else {}
+            except (ValueError, RecursionError):
                 arguments = {}
             history_item = self._build_tool_history_item(
                 tool_name=tool_call.name,
@@ -583,6 +659,9 @@ class AgentOrchestrator:
             descriptor = artifact_descriptor_from_message(tool_message)
             if descriptor is not None:
                 history_item["artifact_id"] = descriptor.artifact_id
+            record_execution_event(
+                "tool.skipped", {"tool_name": tool_call.name, "tool_call_id": tool_call.id, "status": "budget_exhausted"}
+            )
             self.session_manager.append_tool_history(history_item)
             self._record_trace_event(
                 trace,
@@ -610,10 +689,17 @@ class AgentOrchestrator:
             "context_overflow": "llm_context_overflow",
         }
         stop_reason = stop_reasons.get(error.kind, "provider_failure")
+        if isinstance(error, LLMBudgetExceededError) and error.dimension == "deadline":
+            stop_reason = "deadline_exceeded"
+        elif error.stop_reason == "timeout":
+            stop_reason = "provider_timeout"
         return AgentTurnResult(
             status="completed",
             content=error.user_message,
-            metadata={"stop_reason": stop_reason, "provider_error_kind": error.kind},
+            metadata={
+                "outcome": "failed", "stop_reason": stop_reason,
+                "termination_reason": error.termination_reason, "provider_error_kind": error.kind,
+            },
         )
 
     def _build_pending_id(
@@ -649,6 +735,7 @@ class AgentOrchestrator:
         payload = {
             "schema_version": "2",
             "pending_id": pending_id,
+            "deadline_timestamp": self._deadline_timestamp.get(),
             "user_input": user_input,
             "messages": [message_to_persistence_dict(message) for message in messages],
             "turn_index": turn_index,
@@ -700,7 +787,7 @@ class AgentOrchestrator:
                 correlation=bound_context.correlation,
                 application_context=bound_context.application_context,
             )
-        run_options = options or RunOptions.direct()
+        run_options = options or RunOptions.direct(max_tool_calls=self.settings.max_tool_calls_per_turn)
         budget = run_options.llm_budget or self.settings.llm_budget
         budget_controller = LLMBudgetController(budget) if budget is not None else None
         context_policy = run_options.llm_context_policy or self.settings.llm_context_policy
@@ -709,15 +796,19 @@ class AgentOrchestrator:
         artifact_runtime = self._build_artifact_runtime(policy=artifact_policy, context=bound_context)
         token = self._run_context_var.set(bound_context)
         try:
-            with tool_artifact_scope(artifact_runtime):
-                with llm_context_scope(context_planner):
-                    with llm_budget_scope(budget_controller):
-                        with self.session_manager.session_scope(thread_id):
-                            return self._run_turn_result_active(
-                                user_input=user_input,
-                                context=bound_context,
-                                options=options,
-                            )
+            expires = time() + run_options.deadline_seconds if run_options.deadline_seconds is not None else None
+            with (
+                self._run_scope(bound_context, expires),
+                tool_artifact_scope(artifact_runtime),
+                llm_context_scope(context_planner),
+                llm_budget_scope(budget_controller),
+                self.session_manager.session_scope(thread_id, namespace_id=context.namespace_id),
+            ):
+                record_execution_event("run.started", {"strategy": run_options.mode, "thread_id": thread_id})
+                record_execution_event(
+                    "objective.bound", {"objective_sha256": hashlib.sha256(user_input.encode()).hexdigest()}
+                )
+                return self._run_turn_result_active(user_input=user_input, context=bound_context, options=run_options)
         finally:
             self._run_context_var.reset(token)
 
@@ -727,7 +818,7 @@ class AgentOrchestrator:
         context: RunContext,
         options: RunOptions | None,
     ) -> AgentTurnResult:
-        run_options = options or RunOptions.direct()
+        run_options = options or RunOptions.direct(max_tool_calls=self.settings.max_tool_calls_per_turn)
         logger.info(
             "Starting run_turn",
             extra={
@@ -753,7 +844,7 @@ class AgentOrchestrator:
                 prompt_set=investigation_prompt_set,
             )
         trace = self._start_run_trace(
-            namespace_id=context.namespace_id,
+            session_id=context.thread_id or context.namespace_id,
             run_id=context.run_id or f"run-{uuid4().hex}",
             run_options=run_options,
             messages=messages,
@@ -791,15 +882,14 @@ class AgentOrchestrator:
                 tool_calls_used=0,
                 exchange_index=0,
                 trace=trace,
+                options=run_options,
             )
-            if options is not None:
-                result.metadata = {
-                    **result.metadata,
-                    "mode": run_options.mode,
-                    "iterations_used": 1,
-                    "tool_calls_used": self._tool_history_delta(start_count=tool_history_start_count),
-                    "stop_reason": result.metadata.get("stop_reason", result.status),
-                }
+            result.metadata = {
+                "tool_calls_used": self._tool_history_delta(start_count=tool_history_start_count),
+                **result.metadata,
+                "mode": run_options.mode,
+                "stop_reason": result.metadata.get("stop_reason", result.status),
+            }
             return self._finalize_run_trace_result(
                 trace=trace,
                 result=result,
@@ -820,7 +910,7 @@ class AgentOrchestrator:
     ) -> AgentTurnResult:
         token = self._run_context_var.set(context)
         try:
-            with self.session_manager.session_scope(thread_id):
+            with self.session_manager.session_scope(thread_id, namespace_id=context.namespace_id):
                 cached_result = self._load_completed_pending_result(pending_id)
                 if cached_result is not None:
                     return cached_result
@@ -872,7 +962,12 @@ class AgentOrchestrator:
                     context=bound_context,
                     usage=ToolArtifactUsage.from_any(pending.get("tool_artifact_usage")),
                 )
-                with tool_artifact_scope(artifact_runtime):
+                expires = pending.get("deadline_timestamp")
+                with (
+                    self._run_scope(bound_context, expires if isinstance(expires, (int, float)) else None),
+                    tool_artifact_scope(artifact_runtime),
+                ):
+                    record_execution_event("run.resumed", {"thread_id": thread_id, "pending_id": pending_id})
                     with llm_context_scope(context_planner):
                         with llm_budget_scope(budget_controller):
                             result = self._resume_turn_active(
@@ -1027,6 +1122,7 @@ class AgentOrchestrator:
             tool_calls_used=tool_step.tool_calls_used,
             exchange_index=tool_step.exchange_index,
             trace=trace,
+            options=self._run_options_from_pending(resumed.pending_payload),
             resume_tool_step=tool_step,
         )
         return (
@@ -1079,6 +1175,7 @@ class AgentOrchestrator:
             handle_provider_failure=self._handle_provider_failure,
             record_event=lambda **kwargs: self._record_trace_event(trace, **kwargs),
             prompt_set=prompt_set,
+            review_candidate=self._evaluate_conversation_candidate,
         )
 
     def _load_run_trace_from_pending(self, pending: dict[str, Any]) -> RunTrace | None:
@@ -1097,21 +1194,12 @@ class AgentOrchestrator:
         messages: list[LLMMessage],
         options: LLMCallOptions | None = None,
     ) -> LLMCompletionResult:
-        tool_specs = self.registry.get_tool_specs()
-        artifact_runtime = active_tool_artifact_runtime()
-        if artifact_runtime is None:
-            raise RuntimeError("Tool artifact runtime is required during model execution")
-        if self.registry.get_tool(READ_ARTIFACT_TOOL_NAME) is not None:
-            raise ValueError(f"Tool name is reserved by agent-core: {READ_ARTIFACT_TOOL_NAME}")
-        if artifact_runtime.has_readable_artifacts(messages) or context_payloads_need_reader(
-            LLMContextRequest(messages=messages, tools=tool_specs, options=options, purpose="conversation_tool_loop"),
-        ):
-            tool_specs.extend(artifact_runtime.tool_specs())
         purpose = (
             str(options.metadata.get("target"))
             if options is not None and options.metadata.get("target")
             else "conversation_tool_loop"
         )
+        tool_specs = visible_tool_specs(self.registry, messages, options, purpose=purpose)
 
         def invoke(projected: list[LLMMessage], effective_options: LLMCallOptions | None) -> LLMCompletionResult:
             if effective_options is not None and self._provider_accepts_options("complete_with_tools"):
@@ -1135,6 +1223,8 @@ class AgentOrchestrator:
             purpose=purpose,
             options=options,
             invoke=invoke,
+            provider=self.provider,
+            model=self.settings.model,
         )
 
     def _call_final_model_once(
@@ -1166,6 +1256,8 @@ class AgentOrchestrator:
             purpose=purpose,
             options=options,
             invoke=invoke,
+            provider=self.provider,
+            model=self.settings.model,
         )
 
     def _direct_finalization_request(self, messages: list[LLMMessage]) -> LLMContextRequest:
@@ -1204,7 +1296,7 @@ class AgentOrchestrator:
             content = "The investigation stopped at its context limit. Saved evidence remains available; the answer is incomplete."
         self._persist_conversation_turn(turn_index=turn_index, user_input=user_input, assistant_content=content)
         self._refresh_memory_after_turn(turn_index=turn_index)
-        return AgentTurnResult(status="completed", content=content, metadata={"stop_reason": stop_reason})
+        return AgentTurnResult(status="completed", content=content, metadata={"stop_reason": stop_reason, "outcome": "partial_result"})
 
     def _artifact_read_content_fits(
         self,
@@ -1293,7 +1385,7 @@ class AgentOrchestrator:
             artifact_runtime = active_tool_artifact_runtime()
             if artifact_runtime is None:
                 raise RuntimeError("Tool artifact runtime is required during tool execution")
-            is_internal = artifact_runtime.is_internal_tool(tc.name)
+            is_internal = artifact_runtime.is_internal_tool(tc.name) or tc.name == EVIDENCE_TOOL_NAME
             if tool_capacity_reason is not None:
                 tool_messages.append(LLMMessage(role="tool", tool_call_id=tc.id, content="Tool call skipped: context capacity reached."))
                 messages.append(tool_messages[-1])
@@ -1341,130 +1433,68 @@ class AgentOrchestrator:
                 related_tool_call_id=tc.id,
             )
 
-            try:
-                arguments = json.loads(tc.arguments_json or "{}")
-            except json.JSONDecodeError:
-                logger.exception("Failed to parse tool arguments JSON", extra={"tool_name": tc.name})
-                arguments = {}
-                tool_content = f"Invalid JSON arguments for tool {tc.name}"
-                tool_status: ToolExecutionStatus = "invalid_arguments"
-            else:
-                authz = None if is_internal else self.policy_engine.authorize(tc.name, arguments, context)
-                if authz is not None and not authz.allowed:
-                    tool_content = f"Tool denied by policy: {authz.reason}"
-                    tool_status = "policy_denied"
-                    logger.info(
-                        "Tool denied by policy",
-                        extra={"tool_name": tc.name, "reason": authz.reason},
-                    )
-                else:
-                    try:
-                        logger.debug(
-                            "Dispatching tool execution",
-                            extra={"tool_name": tc.name, "argument_keys": sorted(arguments.keys())},
-                        )
-                        def content_fits(
-                            content: str, call_id: str = tc.id,
-                            trailing: tuple[Any, ...] = tuple(remaining_tool_calls[relative_offset + 1:]),
-                        ) -> bool:
-                            return self._artifact_read_content_fits(
-                                messages=messages, tool_call_id=call_id, content=content,
-                                trailing_tool_calls=list(trailing), user_input=user_input,
-                                pending_metadata=effective_pending_metadata_extra,
-                            )
+            def content_fits(
+                content: str, call_id: str = tc.id,
+                trailing: tuple[Any, ...] = tuple(remaining_tool_calls[relative_offset + 1:]),
+            ) -> bool:
+                return self._artifact_read_content_fits(
+                    messages=messages, tool_call_id=call_id, content=content,
+                    trailing_tool_calls=list(trailing), user_input=user_input,
+                    pending_metadata=effective_pending_metadata_extra,
+                )
 
-                        result = (
-                            artifact_runtime.execute(
-                                tool_name=tc.name, arguments=arguments, context=context, content_fits=content_fits,
-                            )
-                            if is_internal
-                            else self.registry.execute(tc.name, arguments, context)
-                        )
-                        tool_content = result.content
-                        if result.metadata.get("artifact_read_context_exhausted") is True:
-                            tool_capacity_reason = "llm_context_exhausted"
-                            tool_budget_exhausted = True
-                        elif result.metadata.get("artifact_read_budget_exhausted") is True:
-                            tool_capacity_reason = "artifact_read_budget_exhausted"
-                            tool_budget_exhausted = True
-                        if result.pending:
-                            pending_id = result.pending_id or self._build_pending_id(
-                                session_id=session_id,
-                                turn_index=turn_index,
-                                exchange_index=current_exchange_index,
-                                tool_call_id=tc.id,
-                            )
-                            self.session_manager.append_tool_history(
-                                self._build_tool_history_item(
-                                    tool_name=tc.name,
-                                    arguments=arguments,
-                                    tool_content=tool_content,
-                                    status="pending",
-                                )
-                            )
-                            self._persist_pending_turn(
-                                pending_id=pending_id,
-                                user_input=user_input,
-                                messages=messages,
-                                turn_index=turn_index,
-                                exchange_index=current_exchange_index,
-                                tool_calls_used=tool_calls_used,
-                                assistant_message=assistant_message,
-                                tool_call_id=tc.id,
-                                tool_name=tc.name,
-                                arguments=arguments,
-                                result_metadata=result.metadata,
-                                tool_messages=tool_messages,
-                                tool_statuses=tool_statuses + ["pending"],
-                                tool_names=tool_names,
-                                next_tool_call_index=tool_call_offset + 1,
-                                pending_metadata_extra=effective_pending_metadata_extra or None,
-                            )
-                            logger.info(
-                                "Tool execution is pending external result",
-                                extra={"tool_name": tc.name, "pending_id": pending_id},
-                            )
-                            self._record_trace_event(
-                                trace,
-                                event_type="tool_call_pending",
-                                summary=f"Tool call pending: {tc.name}",
-                                payload={
-                                    "tool_name": tc.name,
-                                    "pending_id": pending_id,
-                                    "content_length": len(tool_content),
-                                    "metadata": result.metadata,
-                                },
-                                related_tool_call_id=tc.id,
-                            )
-                            return ToolExecutionStepResult(
-                                messages=messages,
-                                tool_messages=tool_messages,
-                                exchange_index=current_exchange_index,
-                                tool_calls_used=tool_calls_used,
-                                pending_result=AgentTurnResult(
-                                    status="pending_tool_result",
-                                    content=tool_content,
-                                    pending_id=pending_id,
-                                    tool_name=tc.name,
-                                    tool_arguments=arguments,
-                                    metadata=result.metadata,
-                                ),
-                                tool_statuses=tool_statuses + ["pending"],
-                                tool_names=tool_names,
-                            )
-                        tool_status = "ok" if result.ok else "tool_error"
-                        logger.debug(
-                            "Tool execution completed",
-                            extra={
-                                "tool_name": tc.name,
-                                "ok": result.ok,
-                                "content_preview": safe_preview(tool_content, limit=200),
-                            },
-                        )
-                    except Exception as exc:
-                        tool_content = f"Tool execution failed: {exc}"
-                        tool_status = "execution_failed"
-                        logger.exception("Tool execution crashed", extra={"tool_name": tc.name})
+            dispatched = dispatch_tool(
+                registry=self.registry, policy=self.policy_engine, context=context, name=tc.name, call_id=tc.id,
+                arguments_json=tc.arguments_json, content_fits=content_fits if is_internal else None,
+                ordinal=f"{turn_index}/{current_exchange_index}/{tool_call_offset}",
+            )
+            result = dispatched.result
+            arguments = dispatched.arguments
+            tool_content = result.content
+            tool_status = dispatched.status
+            if result.metadata.get("artifact_read_context_exhausted") is True:
+                tool_capacity_reason = "llm_context_exhausted"
+                tool_budget_exhausted = True
+            elif result.metadata.get("artifact_read_budget_exhausted") is True:
+                tool_capacity_reason = "artifact_read_budget_exhausted"
+                tool_budget_exhausted = True
+            elif result.metadata.get("evidence_read_budget_exhausted") is True:
+                tool_capacity_reason = "evidence_read_budget_exhausted"
+                tool_budget_exhausted = True
+            if result.pending:
+                pending_id = result.pending_id or self._build_pending_id(
+                    session_id=session_id, turn_index=turn_index, exchange_index=current_exchange_index, tool_call_id=tc.id,
+                )
+                self.session_manager.append_tool_history({
+                    **self._build_tool_history_item(
+                        tool_name=tc.name, arguments=arguments, tool_content=tool_content, status="pending",
+                    ),
+                    **dispatched.diagnostics(),
+                    "tool_call_id": tc.id,
+                })
+                self._persist_pending_turn(
+                    pending_id=pending_id, user_input=user_input, messages=messages, turn_index=turn_index,
+                    exchange_index=current_exchange_index, tool_calls_used=tool_calls_used,
+                    assistant_message=assistant_message, tool_call_id=tc.id, tool_name=tc.name,
+                    arguments=arguments, result_metadata=result.metadata, tool_messages=tool_messages,
+                    tool_statuses=tool_statuses + ["pending"], tool_names=tool_names,
+                    next_tool_call_index=tool_call_offset + 1,
+                    pending_metadata_extra={**effective_pending_metadata_extra, "operation_id": dispatched.operation_id},
+                )
+                self._record_trace_event(
+                    trace, event_type="tool_call_pending", summary=f"Tool call pending: {tc.name}",
+                    payload={"tool_name": tc.name, "pending_id": pending_id, "content_length": len(tool_content)},
+                    related_tool_call_id=tc.id,
+                )
+                return ToolExecutionStepResult(
+                    messages=messages, tool_messages=tool_messages, exchange_index=current_exchange_index,
+                    tool_calls_used=tool_calls_used, tool_statuses=tool_statuses + ["pending"], tool_names=tool_names,
+                    pending_result=AgentTurnResult(
+                        status="pending_tool_result", content=tool_content, pending_id=pending_id,
+                        tool_name=tc.name, tool_arguments=arguments,
+                        metadata={**result.metadata, "tool_calls_used": tool_calls_used},
+                    ),
+                )
 
             tool_message = (
                 artifact_runtime.externalize(
@@ -1472,10 +1502,10 @@ class AgentOrchestrator:
                     content=tool_content,
                     tool_call_id=tc.id,
                     status=tool_status,
-                    metadata={"status": tool_status},
+                    metadata={**result.metadata, **dispatched.diagnostics()},
                 )
                 if not is_internal
-                else LLMMessage(role="tool", tool_call_id=tc.id, content=tool_content)
+                else LLMMessage(role="tool", tool_call_id=tc.id, content=tool_content, metadata=result.metadata)
             )
             messages.append(tool_message)
             tool_messages.append(tool_message)
@@ -1486,10 +1516,23 @@ class AgentOrchestrator:
                 tool_content=tool_content,
                 status=tool_status,
             )
+            history_item.update(dispatched.diagnostics())
+            history_item["tool_call_id"] = tc.id
             history_item["tool_kind"] = "runtime" if is_internal else "application"
+            if result.metadata:
+                history_item["tool_metadata"] = result.metadata
             descriptor = artifact_descriptor_from_message(tool_message)
             if descriptor is not None:
                 history_item["artifact_id"] = descriptor.artifact_id
+            if not is_internal:
+                evidence = record_tool_evidence(
+                    tool_name=tc.name, tool_call_id=tc.id, status=tool_status, content=tool_content,
+                    artifact_id=history_item.get("artifact_id"), arguments=arguments, operation_id=dispatched.operation_id,
+                    scope_fingerprint=context.scope_fingerprint(),
+                    environment_revision=context.environment_revision(result.metadata),
+                )
+                if evidence is not None:
+                    history_item["evidence_id"] = evidence.evidence_id
             self.session_manager.append_tool_history(history_item)
             self._record_trace_event(
                 trace,
@@ -1546,6 +1589,12 @@ class AgentOrchestrator:
             return AgentTurnResult(status="completed", content="Pending agent turn is corrupt: missing messages.")
 
         messages = [LLMMessage.from_history_dict(item) for item in raw_messages if isinstance(item, dict)]
+        objective = str(pending.get("user_input") or "")
+        if not any(message.semantic_role == "objective" and message.content == objective for message in messages):
+            messages.insert(
+                next((index for index, message in enumerate(messages) if message.role != "system"), len(messages)),
+                LLMMessage(role="user", content=objective, semantic_role="objective"),
+            )
         tool_call_id = pending.get("tool_call_id")
         if not isinstance(tool_call_id, str) or not tool_call_id:
             return AgentTurnResult(status="completed", content="Pending agent turn is corrupt: missing tool call id.")
@@ -1581,6 +1630,22 @@ class AgentOrchestrator:
         )
         persisted_tool_messages = [*previous_tool_messages, tool_message]
         pending_arguments = pending.get("arguments")
+        descriptor = artifact_descriptor_from_message(tool_message)
+        operation_id = pending.get("operation_id")
+        context = ExecutionContext.from_run_context(context=self._active_run_context(), settings=self.settings)
+        record_tool_evidence(
+            tool_name=pending_tool_name, tool_call_id=tool_call_id, status="ok" if ok else "tool_error",
+            content=tool_content, artifact_id=descriptor.artifact_id if descriptor else None,
+            arguments=pending_arguments if isinstance(pending_arguments, dict) else None,
+            operation_id=operation_id if isinstance(operation_id, str) else None,
+            scope_fingerprint=context.scope_fingerprint(), environment_revision=context.environment_revision(),
+        )
+        record_execution_event(
+            "tool.completed",
+            {"tool_name": pending_tool_name, "tool_call_id": tool_call_id, "status": "ok" if ok else "tool_error",
+             "operation_id": operation_id, "external": True},
+            correlation_id=operation_id if isinstance(operation_id, str) else None,
+        )
         self.session_manager.append_tool_history(
             self._build_tool_history_item(
                 tool_name=pending_tool_name,
@@ -1611,7 +1676,8 @@ class AgentOrchestrator:
                 "policy_denied",
                 "invalid_arguments",
                 "execution_failed",
-                "budget_exhausted",
+                "budget_exhausted", "unknown_tool", "constraint_failed", "transient_failure",
+                "permanent_failure", "timeout", "cancelled", "ambiguous_effect",
             }
             tool_statuses = [status for status in raw_tool_statuses if status in valid_statuses]
         if tool_statuses and tool_statuses[-1] == "pending":
@@ -1667,7 +1733,7 @@ class AgentOrchestrator:
         if next_tool_call_index < len(assistant_message.tool_calls):
             pending_metadata_extra: dict[str, Any] = {
                 key: pending.pending_payload[key]
-                for key in ("mode", "run_options", "investigation_state", "iterations_used", "no_progress_iterations")
+                for key in ("mode", "run_options", "investigation_state", "iterations_used", "no_progress_iterations", "agent_graph_checkpoint")
                 if key in pending.pending_payload
             }
             return self._execute_tool_calls_once(
@@ -1679,10 +1745,9 @@ class AgentOrchestrator:
                 exchange_index=pending.exchange_index,
                 tool_calls_used=pending.tool_calls_used,
                 assistant_message=assistant_message,
-                max_tool_calls=(
-                    self._run_options_from_pending(pending.pending_payload).max_tool_calls
-                    if pending.pending_payload.get("mode") in {"investigate", "deep_investigate"}
-                    else self.settings.max_tool_calls_per_turn
+                max_tool_calls=min(
+                    self._run_options_from_pending(pending.pending_payload).max_tool_calls,
+                    self.settings.max_tool_calls_per_turn,
                 ),
                 start_tool_call_index=next_tool_call_index,
                 existing_tool_messages=pending.tool_messages,
@@ -1722,7 +1787,9 @@ class AgentOrchestrator:
         mode = pending.get("mode")
         if mode == "deep_investigate":
             return RunOptions.deep_investigate()
-        return RunOptions.investigate(require_initial_plan=False)
+        if mode == "investigate":
+            return RunOptions.investigate(require_initial_plan=False)
+        return RunOptions.direct(max_tool_calls=self.settings.max_tool_calls_per_turn)
 
     def _provider_accepts_options(self, method_name: str) -> bool:
         method = getattr(self.provider, method_name)
@@ -1742,6 +1809,44 @@ class AgentOrchestrator:
             if isinstance(item, dict) and item.get("tool_kind", "application") != "runtime"
         )
 
+    @contextmanager
+    def _run_scope(self, context: RunContext, expires: float | None) -> Iterator[None]:
+        assert context.run_id is not None
+        deadline = monotonic() + expires - time() if expires is not None else None
+        token = self._deadline_timestamp.set(expires)
+        try:
+            with (
+                execution_journal_scope(
+                    self.journal, namespace_id=context.namespace_id, run_id=context.run_id,
+                    evidence_policy=self.evidence_policy,
+                ),
+                provider_deadline_scope(deadline),
+                model_continuation_scope(),
+            ):
+                yield
+        finally:
+            self._deadline_timestamp.reset(token)
+
+    def _evaluate_conversation_candidate(
+        self, *, objective: str, content: str, messages: list[LLMMessage], tool_calls_used: int,
+        partial: bool = False, output: dict[str, Any] | None = None,
+        contract: StructuredOutputContract | None = None,
+    ) -> tuple[dict[str, Any], LLMMessage | None]:
+        metadata = evaluate_candidate(
+            policy=self.acceptance, objective=objective, content=content, output=output, contract=contract,
+            context=self._active_run_context(), evidence_ids=active_evidence_ids(),
+            execution_state={"tool_calls_used": tool_calls_used}, partial=partial,
+        )
+        feedback = None
+        if (
+            self.acceptance is not None
+            and metadata["acceptance"]["verdict"] == "rejected"
+            and sum(bool(message.metadata.get("acceptance_feedback")) for message in messages)
+            < self.acceptance.max_repairs
+        ):
+            feedback = repair_feedback(metadata)
+        return metadata, feedback
+
     def _continue_turn(
         self,
         *,
@@ -1752,6 +1857,7 @@ class AgentOrchestrator:
         turn_index: int,
         tool_calls_used: int,
         exchange_index: int,
+        options: RunOptions,
         trace: RunTrace | None = None,
         resume_tool_step: ToolExecutionStepResult | None = None,
     ) -> AgentTurnResult:
@@ -1764,6 +1870,7 @@ class AgentOrchestrator:
             tool_calls_used=tool_calls_used,
             exchange_index=exchange_index,
             trace=trace,
+            options=options,
             resume_tool_step=resume_tool_step,
         )
         return self._direct_turn_kernel.run(state)

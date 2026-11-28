@@ -4,6 +4,7 @@ import os
 import random
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -11,6 +12,13 @@ from typing import Any
 from openai import APIConnectionError, APIStatusError, APITimeoutError, BadRequestError, RateLimitError
 
 from agent_core.llm.openai_request_policy import OpenAIModelCapabilityResolver, select_bad_request_retry_action
+from agent_core.llm.provider_contracts import request_parameter_snapshot
+from agent_core.llm_budget import (
+    check_provider_deadline,
+    provider_request_attempt,
+    remaining_provider_seconds,
+    schedule_provider_retry,
+)
 
 DEFAULT_RATE_LIMIT_MAX_ATTEMPTS = 5
 DEFAULT_RATE_LIMIT_INITIAL_DELAY_SECONDS = 10.0
@@ -67,6 +75,8 @@ def create_chat_completion_with_adaptive_retry(
     sleeper: Any = time.sleep,
     random_fn: Any = random.random,
     on_attempt: Any = None,
+    on_request: Callable[[dict[str, Any]], None] | None = None,
+    request_timeout_seconds: float | None = None,
 ) -> Any:
     return invoke_openai_request_with_adaptive_retry(
         invoke=lambda current_request: completions.create(**current_request),
@@ -79,6 +89,8 @@ def create_chat_completion_with_adaptive_retry(
         sleeper=sleeper,
         random_fn=random_fn,
         on_attempt=on_attempt,
+        on_request=on_request,
+        request_timeout_seconds=request_timeout_seconds,
     )
 
 
@@ -94,6 +106,9 @@ def invoke_openai_request_with_adaptive_retry(
     sleeper: Any = time.sleep,
     random_fn: Any = random.random,
     on_attempt: Any = None,
+    on_request: Callable[[dict[str, Any]], None] | None = None,
+    request_timeout_seconds: float | None = None,
+    account_transport_requests: bool = True,
 ) -> Any:
     """Invoke an OpenAI-compatible request while preserving agent-core retry semantics.
 
@@ -107,11 +122,26 @@ def invoke_openai_request_with_adaptive_retry(
     attempt = 1
 
     while True:
-        if on_attempt is not None:
-            on_attempt()
+        current_request = dict(fallback_request)
+        remaining_seconds = remaining_provider_seconds()
+        if remaining_seconds is not None and request_timeout_seconds is not None:
+            current_request["timeout"] = min(remaining_seconds, request_timeout_seconds)
         attempt_started_at = time.monotonic()
         try:
-            return invoke(dict(fallback_request))
+            accounting = (
+                provider_request_attempt(
+                    provider=provider_name,
+                    model=str(current_request["model"]) if "model" in current_request else None,
+                    request_parameters=request_parameter_snapshot(current_request),
+                ) if account_transport_requests else nullcontext()
+            )
+            with accounting:
+                check_provider_deadline()
+                if on_attempt is not None:
+                    on_attempt()
+                if on_request is not None:
+                    on_request(current_request)
+                return invoke(current_request)
         except RateLimitError as exc:
             attempt = _retry_after_transient_error(
                 exc=exc,
@@ -161,6 +191,7 @@ def invoke_openai_request_with_adaptive_retry(
                         "elapsed_seconds": round(time.monotonic() - attempt_started_at, 3),
                     },
                 )
+                schedule_provider_retry(reason="unsupported_response_format")
                 continue
 
             if capability_resolver is not None:
@@ -183,6 +214,7 @@ def invoke_openai_request_with_adaptive_retry(
             )
             fallback_request.pop(retry_action.parameter, None)
             retried_without.add(retry_action.parameter)
+            schedule_provider_retry(reason=f"unsupported_{retry_action.parameter}")
         except (APIConnectionError, APITimeoutError, APIStatusError) as exc:
             if not _is_retryable_transient_error(exc):
                 raise
@@ -249,6 +281,7 @@ def _retry_after_transient_error(
             "status_code": getattr(exc, "status_code", None),
         },
     )
+    schedule_provider_retry(reason=type(exc).__name__, delay_seconds=delay_seconds)
     sleeper(delay_seconds)
     return attempt + 1
 

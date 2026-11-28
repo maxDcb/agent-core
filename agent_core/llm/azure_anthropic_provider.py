@@ -25,11 +25,25 @@ from agent_core.llm.base import (
     LLMMessage,
     LLMToolCall,
     LLMToolDefinition,
+    audit_request_parameters,
     provider_request_id,
     publish_llm_completion,
     token_usage_from_anthropic_response,
 )
 from agent_core.llm.errors import LLMProviderError
+from agent_core.llm.provider_contracts import (
+    ProviderCapabilities,
+    RequestParameterAudit,
+    normalize_provider_stop_reason,
+    provider_rejection_reason,
+    request_parameter_snapshot,
+)
+from agent_core.llm_budget import (
+    check_provider_deadline,
+    provider_request_attempt,
+    remaining_provider_seconds,
+    schedule_provider_retry,
+)
 from agent_core.logging_utils import get_logger
 
 logger = get_logger(__name__)
@@ -159,6 +173,24 @@ class AzureAnthropicProvider:
             },
         )
 
+    def describe_capabilities(self, *, model: str | None = None) -> ProviderCapabilities:
+        return ProviderCapabilities(
+            token_accounting="supported",
+            native_tool_calling="supported",
+            multiple_tool_calls="supported",
+            reasoning_effort="unsupported",
+            reasoning_token_budget="unsupported",
+            output_token_semantics="generated",
+            native_continuation="unsupported",
+            provider_stop_reasons="supported",
+            usage_reporting="supported",
+            cache_reporting="supported",
+            request_cancellation="unsupported",
+            per_request_timeout="supported",
+            physical_request_admission="supported",
+            constraints=("Native JSON Schema support depends on the configured deployment and schema subset.",),
+        )
+
     def complete_text(
         self,
         *,
@@ -168,7 +200,7 @@ class AzureAnthropicProvider:
         options: LLMCallOptions | None = None,
     ) -> LLMCompletionResult:
         started_at = time.monotonic()
-        response, provider_attempts = self._create_message(
+        response, provider_attempts, request_parameters = self._create_message(
             messages=messages,
             tools=None,
             model=model,
@@ -176,6 +208,7 @@ class AzureAnthropicProvider:
             options=options,
         )
         content, tool_calls = self._parse_response(response)
+        provider_stop_reason = _get_value(response, "stop_reason")
         if tool_calls:
             logger.warning(
                 "Azure Anthropic text-only completion returned unexpected tool calls",
@@ -191,6 +224,9 @@ class AzureAnthropicProvider:
                 provider_request_id=provider_request_id(response),
                 duration_seconds=round(time.monotonic() - started_at, 3),
                 provider_attempts=provider_attempts,
+                stop_reason=normalize_provider_stop_reason(provider_stop_reason, has_tool_calls=bool(tool_calls)),
+                provider_stop_reason=provider_stop_reason if isinstance(provider_stop_reason, str) else None,
+                request_parameters=request_parameters,
             ),
             purpose=_call_purpose(options, default="text"),
         )
@@ -205,7 +241,7 @@ class AzureAnthropicProvider:
         options: LLMCallOptions | None = None,
     ) -> LLMCompletionResult:
         started_at = time.monotonic()
-        response, provider_attempts = self._create_message(
+        response, provider_attempts, request_parameters = self._create_message(
             messages=messages,
             tools=tools,
             model=model,
@@ -213,6 +249,7 @@ class AzureAnthropicProvider:
             options=options,
         )
         content, tool_calls = self._parse_response(response)
+        provider_stop_reason = _get_value(response, "stop_reason")
         return publish_llm_completion(
             LLMCompletionResult(
                 content=content,
@@ -224,6 +261,9 @@ class AzureAnthropicProvider:
                 provider_request_id=provider_request_id(response),
                 duration_seconds=round(time.monotonic() - started_at, 3),
                 provider_attempts=provider_attempts,
+                stop_reason=normalize_provider_stop_reason(provider_stop_reason, has_tool_calls=bool(tool_calls)),
+                provider_stop_reason=provider_stop_reason if isinstance(provider_stop_reason, str) else None,
+                request_parameters=request_parameters,
             ),
             purpose=_call_purpose(options, default="tool_loop"),
         )
@@ -236,7 +276,7 @@ class AzureAnthropicProvider:
         model: str,
         temperature: float,
         options: LLMCallOptions | None = None,
-    ) -> tuple[Any, int]:
+    ) -> tuple[Any, int, dict[str, Any]]:
         self._ensure_configured()
 
         system_prompt, anthropic_messages = self._to_anthropic_messages(messages)
@@ -260,6 +300,9 @@ class AzureAnthropicProvider:
 
         if output_config is not None:
             request["output_config"] = output_config
+        audit = audit_request_parameters(request, options)
+        if self._uses_prompt_only_json_object(options, output_config=output_config):
+            audit.adaptations = ("used prompt guidance for JSON object output",)
 
         metadata = options.metadata if options is not None else {}
         logger.info(
@@ -284,6 +327,7 @@ class AzureAnthropicProvider:
             response, provider_attempts = self._create_message_with_retry(
                 messages_api=client.messages,
                 request=request,
+                audit=audit,
             )
             logger.info(
                 "Received Azure Anthropic messages response",
@@ -312,6 +356,7 @@ class AzureAnthropicProvider:
                 kind="request_error",
                 user_message="The assistant could not reach Azure Anthropic. Check network access and try again.",
                 detail=str(exc),
+                stop_reason="timeout" if isinstance(exc, APITimeoutError) else "transport_failure",
             ) from exc
         except RateLimitError as exc:
             logger.warning(
@@ -324,6 +369,7 @@ class AzureAnthropicProvider:
                 detail=str(exc),
             ) from exc
         except BadRequestError as exc:
+            stop_reason = provider_rejection_reason(exc)
             logger.exception(
                 "Azure Anthropic request was rejected by the API",
                 extra={
@@ -334,7 +380,8 @@ class AzureAnthropicProvider:
                 },
             )
             raise LLMProviderError(
-                kind="request_error",
+                kind="context_overflow" if stop_reason == "context_exhaustion" else "request_error",
+                stop_reason=stop_reason,
                 user_message="Azure Anthropic rejected the request. Review the deployment name, API version, and payload.",
                 detail=_provider_error_detail(exc),
             ) from exc
@@ -386,6 +433,8 @@ class AzureAnthropicProvider:
                 user_message="Azure Anthropic failed unexpectedly. Try again after checking the provider configuration.",
                 detail=str(exc),
             ) from exc
+        except LLMProviderError:
+            raise
         except Exception as exc:
             logger.exception(
                 "Unexpected non-SDK Azure Anthropic provider error",
@@ -396,7 +445,7 @@ class AzureAnthropicProvider:
                 user_message="The assistant encountered an unexpected Azure Anthropic provider failure.",
                 detail=str(exc),
             ) from exc
-        return response, provider_attempts
+        return response, provider_attempts, audit.to_dict(reported_model=_get_value(response, "model"))
 
     def _ensure_configured(self) -> None:
         if not self.endpoint_configured:
@@ -412,14 +461,27 @@ class AzureAnthropicProvider:
                 detail="Missing AZURE_ANTHROPIC_API_KEY for AzureAnthropicProvider",
             )
 
-    def _create_message_with_retry(self, *, messages_api: Any, request: dict[str, Any]) -> tuple[Any, int]:
+    def _create_message_with_retry(
+        self, *, messages_api: Any, request: dict[str, Any], audit: RequestParameterAudit,
+    ) -> tuple[Any, int]:
         policy = AzureAnthropicRetryPolicy.from_env()
         attempt = 1
 
         while True:
+            current_request = dict(request)
+            remaining_seconds = remaining_provider_seconds()
+            if remaining_seconds is not None:
+                current_request["timeout"] = min(remaining_seconds, self.timeout_seconds)
             attempt_started_at = time.monotonic()
             try:
-                return messages_api.create(**request), attempt
+                with provider_request_attempt(
+                    provider="azure_anthropic",
+                    model=str(request["model"]),
+                    request_parameters=request_parameter_snapshot(current_request),
+                ):
+                    check_provider_deadline()
+                    audit.record_effective(current_request)
+                    return messages_api.create(**current_request), attempt
             except RateLimitError as exc:
                 attempt = self._retry_after_transient_error(
                     exc=exc,
@@ -481,6 +543,7 @@ class AzureAnthropicProvider:
                 "provider_error_type": _provider_error_type(exc),
             },
         )
+        schedule_provider_retry(reason=type(exc).__name__, delay_seconds=delay_seconds)
         time.sleep(delay_seconds)
         return attempt + 1
 
@@ -492,6 +555,7 @@ class AzureAnthropicProvider:
                 api_key=self.api_key,
                 base_url=self.endpoint,
                 timeout=self.timeout_seconds,
+                max_retries=0,
                 default_headers={"anthropic-version": self.anthropic_version},
                 default_query={"api-version": self.api_version} if self.api_version else None,
             )

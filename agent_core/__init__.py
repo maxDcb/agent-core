@@ -5,6 +5,7 @@ adapters live in :mod:`agent_core.conversation`, and telemetry helpers live in
 :mod:`agent_core.observability`. All other modules are implementation details.
 """
 
+from agent_core.acceptance import AcceptancePolicy, AcceptanceResult, Candidate, TaskOutcome
 from agent_core.context_planner import (
     LLMContextOverflowError,
     LLMContextPlan,
@@ -34,8 +35,8 @@ from agent_core.run_options import AgentRunMode, RunOptions
 from agent_core.run_service import AgentRunService
 from agent_core.run_store import JsonFileRunStore, RunExecutionBusyError, RunStore
 from agent_core.settings import CoreSettings
-from agent_core.structured_tasks import StructuredTaskResult, StructuredTaskRunner, StructuredTaskSpec
 from agent_core.structured_investigation import StructuredInvestigationRunner
+from agent_core.structured_tasks import StructuredTaskResult, StructuredTaskRunner, StructuredTaskSpec
 from agent_core.tool_artifacts import (
     ArtifactChunk,
     ArtifactResultEnvelope,
@@ -49,6 +50,8 @@ from agent_core.tool_artifacts import (
 __version__ = "0.6.0"
 
 __all__ = [
+    "AcceptancePolicy",
+    "AcceptanceResult",
     "AgentRunError",
     "AgentRunAttempt",
     "AgentRunMode",
@@ -58,6 +61,7 @@ __all__ = [
     "ArtifactChunk",
     "ArtifactResultEnvelope",
     "ArtifactStore",
+    "Candidate",
     "CoreSettings",
     "ExecutionContext",
     "ExecutionScope",
@@ -86,6 +90,7 @@ __all__ = [
     "StructuredTaskRunner",
     "StructuredInvestigationRunner",
     "StructuredTaskSpec",
+    "TaskOutcome",
     "ToolArtifactDescriptor",
     "ToolArtifactPolicy",
     "ToolArtifactUsage",

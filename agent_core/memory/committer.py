@@ -23,6 +23,8 @@ operational handoff for the next turn.
 Use only the previous handoff, current user request, assistant outcome,
 controller state, runtime context, and ordered exchange-memory events supplied
 in the payload. Never reconstruct or summarize the full conversation.
+Model interpretations and assistant reports are provisional. Preserve their
+provenance alongside any source evidence that supports or contradicts them.
 
 The turn summary is an immutable, concise record of what happened in this
 turn. The next handoff is a compact working note, not an exhaustive history.
@@ -293,6 +295,7 @@ def _project_exchange(memory: ExchangeMemory, *, max_chars: int) -> dict[str, An
         "kind": memory.kind,
         "summary": memory.summary,
         "confirmed_facts": memory.confirmed_facts,
+        "model_interpretations": memory.domain_extensions.get("model_interpretations", []),
         "open_hypotheses": memory.open_hypotheses,
         "rejected_hypotheses": memory.rejected_hypotheses,
         "open_questions": memory.open_questions,
@@ -333,6 +336,7 @@ def _project_exchange(memory: ExchangeMemory, *, max_chars: int) -> dict[str, An
     operational = _project_json_mapping(
         {
             "confirmed_facts": memory.confirmed_facts,
+            "model_interpretations": memory.domain_extensions.get("model_interpretations", []),
             "open_hypotheses": memory.open_hypotheses,
             "rejected_hypotheses": memory.rejected_hypotheses,
             "decisions": memory.decisions,
@@ -347,6 +351,7 @@ def _project_exchange(memory: ExchangeMemory, *, max_chars: int) -> dict[str, An
             "decisions",
             "open_hypotheses",
             "rejected_hypotheses",
+            "model_interpretations",
             "completed_actions",
             "next_actions",
             "risk_notes",

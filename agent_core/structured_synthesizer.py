@@ -55,7 +55,10 @@ class StructuredSynthesizer:
         )
         messages = [
             LLMMessage(role="system", content=system_prompt),
-            context_payload_message(role="user", payload=request.payload, protected_fields=request.protected_payload_fields)
+            context_payload_message(
+                role="user", payload=request.payload, protected_fields=request.protected_payload_fields,
+                semantic_role="objective" if request.protected_payload_fields else None,
+            )
             if request.project_payload else LLMMessage(role="user", content=json.dumps(request.payload, ensure_ascii=False, indent=2)),
         ]
 
@@ -121,6 +124,9 @@ class StructuredSynthesizer:
                 purpose=purpose,
                 options=options,
                 invoke=invoke,
+                provider=self.provider,
+                model=self.settings.memory_model,
+                category="supervisor",
             )
         )
 

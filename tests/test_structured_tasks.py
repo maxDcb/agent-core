@@ -306,7 +306,7 @@ def test_structured_task_runner_enforces_contract_only_on_final_no_tool_output()
         assert provider.tools_history[0][0].name == "echo_tool"
         assert provider.tools_history[1][0].name == "echo_tool"
         assert provider.tools_history[2] == []
-        assert provider.last_messages[-1].role == "system"
+        assert provider.last_messages[-1].semantic_role == "runtime_guidance"
         assert "Investigation is complete" in provider.last_messages[-1].content
 
 
@@ -664,6 +664,7 @@ def test_structured_task_rejects_provider_json_that_violates_contract_locally() 
                 task_id="local_contract_boundary",
                 system_prompt="Return the requested JSON.",
                 objective="Exercise local validation.",
+                max_schema_repairs=0,
                 output_contract=StructuredOutputContract(
                     name="local_contract_boundary",
                     schema={

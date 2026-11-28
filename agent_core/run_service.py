@@ -3,10 +3,19 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from agent_core.acceptance import AcceptancePolicy
+from agent_core.evidence import EvidenceLedger, EvidencePolicy, record_tool_evidence
 from agent_core.execution_context import ExecutionContext
+from agent_core.execution_journal import (
+    ExecutionJournal,
+    SqliteExecutionJournal,
+    execution_journal_scope,
+    record_execution_event,
+)
 from agent_core.llm.base import BaseLLMProvider
 from agent_core.logging_utils import safe_preview
 from agent_core.policy_engine import PolicyEngine
@@ -50,15 +59,23 @@ class AgentRunService:
         policy_engine: PolicyEngine,
         run_store: RunStore,
         artifact_store: ArtifactStore | None = None,
+        acceptance: AcceptancePolicy | None = None,
+        journal: ExecutionJournal | None = None,
+        evidence_policy: EvidencePolicy | None = None,
     ) -> None:
         self.settings = settings
         self.run_store = run_store
+        directory = Path(getattr(run_store, "root_directory", settings.session_file.parent))
+        self.journal = journal or SqliteExecutionJournal(directory / "execution.sqlite3")
+        self.evidence = EvidenceLedger(self.journal)
+        self.evidence_policy = evidence_policy
         self.executor = StructuredTaskRunner(
             settings=settings,
             provider=provider,
             tool_registry=tool_registry,
             policy_engine=policy_engine,
             artifact_store=artifact_store,
+            acceptance=acceptance,
         )
         self.investigation_executor = StructuredInvestigationRunner(
             settings=settings,
@@ -66,6 +83,7 @@ class AgentRunService:
             tool_registry=tool_registry,
             policy_engine=policy_engine,
             artifact_store=self.executor.artifact_store,
+            acceptance=acceptance,
         )
 
     def _executor_for(self, spec: StructuredTaskSpec) -> StructuredTaskRunner:
@@ -357,7 +375,7 @@ class AgentRunService:
             arguments = loaded_arguments if isinstance(loaded_arguments, dict) else {}
         except json.JSONDecodeError:
             arguments = {}
-        status: ToolExecutionStatus = "ok" if result.ok else "tool_error"
+        status: ToolExecutionStatus = "ok" if result.ok else result.failure_status
         artifact_runtime = ToolArtifactRuntime(
             policy=checkpoint.tool_artifact_policy,
             store=self.executor.artifact_store,
@@ -368,7 +386,7 @@ class AgentRunService:
         tool_message = artifact_runtime.externalize(
             tool_name=pending.tool_name, content=result.content, tool_call_id=tool_call_id,
             status=status,
-            metadata={"status": status, "reconciled_after_interruption": reconciled},
+            metadata={**result.metadata, "status": status, "reconciled_after_interruption": reconciled},
         )
         checkpoint.messages.append(tool_message)
         checkpoint.tool_artifact_usage = ToolArtifactUsage.from_any(artifact_runtime.usage)
@@ -384,6 +402,29 @@ class AgentRunService:
         descriptor = artifact_descriptor_from_message(tool_message)
         if descriptor is not None:
             history_item["artifact_id"] = descriptor.artifact_id
+        operation_id = pending.operation_id or pending.pending_metadata.get("operation_id")
+        context = ExecutionContext.from_run_context(context=state.context, settings=self.settings)
+        if isinstance(operation_id, str):
+            history_item["operation_id"] = operation_id
+        with execution_journal_scope(
+            self.journal, namespace_id=state.context.namespace_id, run_id=state.run_id,
+            evidence_policy=self.evidence_policy,
+        ):
+            evidence = record_tool_evidence(
+                tool_name=pending.tool_name, tool_call_id=tool_call_id, status=status, content=result.content,
+                artifact_id=descriptor.artifact_id if descriptor else None, arguments=arguments,
+                operation_id=operation_id if isinstance(operation_id, str) else None,
+                scope_fingerprint=context.scope_fingerprint(),
+                environment_revision=context.environment_revision(result.metadata),
+            )
+            if evidence is not None:
+                history_item["evidence_id"] = evidence.evidence_id
+            record_execution_event(
+                "tool.completed",
+                {"tool_name": pending.tool_name, "tool_call_id": tool_call_id, "status": status,
+                 "operation_id": operation_id, "external": True, "reconciled": reconciled},
+                correlation_id=operation_id if isinstance(operation_id, str) else None,
+            )
         checkpoint.tool_history.append(history_item)
         pending.status = "completed"
         pending.pending_id = None
@@ -405,6 +446,8 @@ class AgentRunService:
         resume_checkpoint: StructuredTaskCheckpoint | None,
     ) -> AgentRunResult:
         starting_new_run = state.status == "created"
+        if starting_new_run:
+            state.objective_digest = hashlib.sha256(spec.objective.encode()).hexdigest()
         if state.status in {"created", "pending", "interrupted", "blocked"}:
             state.transition("running")
         attempt = AgentRunAttempt(
@@ -424,6 +467,37 @@ class AgentRunService:
             )
             self.run_store.save(state)
 
+        with execution_journal_scope(
+            self.journal, namespace_id=state.context.namespace_id, run_id=state.run_id,
+            attempt_id=attempt.attempt_id, evidence_policy=self.evidence_policy,
+        ):
+            record_execution_event(
+                "run.started" if starting_new_run else "run.resumed",
+                {"strategy": "structured_investigation" if spec.investigation else "structured",
+                 "checkpoint_sequence": attempt.resumed_from_sequence},
+            )
+            if starting_new_run:
+                record_execution_event(
+                    "objective.bound",
+                    {"objective_sha256": state.objective_digest,
+                     "spec_fingerprint": spec.fingerprint()},
+                )
+            result = self._execute_attempt(
+                state=state, spec=spec, attempt=attempt, resume_checkpoint=resume_checkpoint,
+                persist_checkpoint=persist_checkpoint,
+            )
+            record_execution_event(
+                "run.pending" if result.status == "pending" else "run.terminated",
+                {"status": result.status, "outcome": result.outcome, "reason": result.termination_reason,
+                 "candidate_id": result.metadata.get("candidate_id")},
+            )
+            return result
+
+    def _execute_attempt(
+        self, *, state: AgentRunState, spec: StructuredTaskSpec, attempt: AgentRunAttempt,
+        resume_checkpoint: StructuredTaskCheckpoint | None,
+        persist_checkpoint: Callable[[StructuredTaskCheckpoint], None],
+    ) -> AgentRunResult:
         execution_context = ExecutionContext.from_run_context(context=state.context, settings=self.settings)
         executor = self._executor_for(spec)
         try:
@@ -449,6 +523,16 @@ class AgentRunService:
                 metadata={"tool_call_id": exc.tool_call_id} if exc.tool_call_id else {},
             )
         except Exception as exc:
+            checkpoint = StructuredTaskCheckpoint.from_dict(state.checkpoint.payload) if state.checkpoint else None
+            if checkpoint is not None and checkpoint.phase == "tools":
+                pending = checkpoint.pending_tool_calls[checkpoint.next_tool_call_index:]
+                if pending and pending[0].status == "running":
+                    return self._block_recovery(
+                        state=state,
+                        kind="ambiguous_tool_execution",
+                        message="Tool dispatch was recorded without a committed result. Reconcile the external effect.",
+                        metadata={"tool_call_id": pending[0].tool_call_id, "operation_id": pending[0].operation_id},
+                    )
             error = AgentRunError(
                 kind="run_execution_error",
                 message="Agent run execution failed.",
@@ -493,7 +577,7 @@ class AgentRunService:
             state.transition("pending")
             self.run_store.save(state)
             return result
-        if task_result.ok:
+        if task_result.ok or task_result.metadata.get("outcome") in {"partial_result", "inconclusive", "needs_input"}:
             result = AgentRunResult(
                 run_id=state.run_id,
                 status="completed",
@@ -510,7 +594,7 @@ class AgentRunService:
             state.transition("completed")
         else:
             error = AgentRunError(
-                kind="structured_run_failed",
+                kind=str(task_result.metadata.get("termination_reason") or "structured_run_failed"),
                 message=task_result.failure_reason or "Structured run failed.",
                 detail=task_result.raw_content,
             )

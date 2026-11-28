@@ -5,6 +5,8 @@ from typing import Any, Literal
 
 from openai import BadRequestError
 
+from agent_core.llm.provider_contracts import CapabilityStatus, ProviderCapabilities
+
 TemperatureMode = Literal["supported", "omit"]
 TokenLimitParameter = Literal["max_tokens", "max_completion_tokens"]
 
@@ -55,6 +57,46 @@ class OpenAIModelCapabilityResolver:
 
     def record_unsupported_parameter(self, model: str, parameter: str) -> None:
         self._runtime_unsupported_parameters.setdefault(_model_key(model), set()).add(parameter)
+
+
+def describe_openai_chat_capabilities(
+    resolver: OpenAIModelCapabilityResolver,
+    *,
+    model: str | None,
+    parallel_tool_calls: bool,
+    controlled_transport: bool = True,
+) -> ProviderCapabilities:
+    known = resolver.resolve(model or "")
+    unsupported = resolver.unsupported_parameters_for(model or "")
+    reasoning_effort: CapabilityStatus = "unknown"
+    if "reasoning_effort" in unsupported or (known.known and not known.supports_reasoning_effort):
+        reasoning_effort = "unsupported"
+    elif known.known:
+        reasoning_effort = "supported"
+    multiple_tool_calls: CapabilityStatus = "unknown"
+    if not parallel_tool_calls or not known.supports_parallel_tool_calls:
+        multiple_tool_calls = "unsupported"
+    elif known.family == "gpt-4-chat" and "parallel_tool_calls" not in unsupported:
+        multiple_tool_calls = "supported"
+    return ProviderCapabilities(
+        token_accounting="supported",
+        native_tool_calling="supported" if known.family == "gpt-4-chat" else "unknown",
+        multiple_tool_calls=multiple_tool_calls,
+        reasoning_effort=reasoning_effort,
+        reasoning_token_budget="unsupported",
+        output_token_semantics=(
+            "visible_and_reasoning" if known.token_limit_parameter == "max_completion_tokens"
+            else "generated" if known.known else "unknown"
+        ),
+        native_continuation="unsupported",
+        provider_stop_reasons="supported",
+        usage_reporting="supported",
+        cache_reporting="supported",
+        request_cancellation="unsupported",
+        per_request_timeout="supported" if controlled_transport else "unknown",
+        physical_request_admission="supported" if controlled_transport else "unknown",
+        constraints=("Chat Completions request features vary by model and deployment.",),
+    )
 
 
 class OpenAIChatRequestNormalizer:

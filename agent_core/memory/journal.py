@@ -146,6 +146,12 @@ class ExchangeMemory:
             or kind not in {"tool_exchange", "reflection", "final_response", "provider_failure"}
         ):
             return None
+        facts = _normalize_text_list(payload.get("confirmed_facts"))
+        extensions = _normalize_extensions(payload.get("domain_extensions"))
+        if kind == "reflection" and facts:
+            interpretations = _normalize_text_list(extensions.get("model_interpretations"))
+            extensions["model_interpretations"] = list(dict.fromkeys([*interpretations, *facts]))
+            facts = []
         return cls(
             memory_id=memory_id,
             thread_id=thread_id,
@@ -155,7 +161,7 @@ class ExchangeMemory:
             summary=_normalize_text(payload.get("summary")),
             created_at=_normalize_text(payload.get("created_at"), limit=100) or utc_now_iso(),
             origin=_valid_origin(payload.get("origin"), default="runtime"),
-            confirmed_facts=_normalize_text_list(payload.get("confirmed_facts")),
+            confirmed_facts=facts,
             open_hypotheses=_normalize_text_list(payload.get("open_hypotheses")),
             rejected_hypotheses=_normalize_text_list(payload.get("rejected_hypotheses")),
             open_questions=_normalize_text_list(payload.get("open_questions")),
@@ -167,7 +173,7 @@ class ExchangeMemory:
             risk_notes=_normalize_text_list(payload.get("risk_notes")),
             confidence=_clamp_confidence(payload.get("confidence")),
             source_block_ids=_normalize_string_ids(payload.get("source_block_ids")),
-            domain_extensions=_normalize_extensions(payload.get("domain_extensions")),
+            domain_extensions=extensions,
             schema_version=_normalize_text(payload.get("schema_version"), limit=20) or "1",
         )
 

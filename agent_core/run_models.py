@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeAlias
 
+from agent_core.acceptance import TaskOutcome, candidate_output_digest
 from agent_core.llm.base import LLMCallRecord, LLMUsageSummary
 from agent_core.run_context import ExecutionScope, RunContext
 from agent_core.types import utc_now_iso
@@ -161,7 +163,68 @@ class AgentRunResult:
 
     @property
     def ok(self) -> bool:
-        return self.status == "completed" and self.error is None
+        """Whether execution returned a complete usable candidate. Use verified for task success."""
+        return self.status == "completed" and self.error is None and self.outcome in {
+            "verified_success", "unverified_result"
+        }
+
+    @property
+    def outcome(self) -> TaskOutcome | None:
+        if self.status in {"created", "running", "pending", "interrupted"}:
+            return None
+        value = self.metadata.get("outcome")
+        if value == "verified_success":
+            return "verified_success" if self.verified else "inconclusive"
+        if value == "partial_result" or (
+            value is None and (
+                self.metadata.get("forced_finalization") is True
+                or self.metadata.get("stop_reason") in ("final_critique_rejected", "max_iterations", "max_tool_calls")
+            )
+        ):
+            return "partial_result"
+        if value == "inconclusive":
+            return "inconclusive"
+        if value == "needs_input":
+            return "needs_input"
+        if (
+            value == "failed" or self.error is not None or self.metadata.get("provider_error_kind") is not None
+            or self.status in {"failed", "cancelled", "blocked"}
+        ):
+            return "failed"
+        return "unverified_result"
+
+    @property
+    def verified(self) -> bool:
+        acceptance = self.metadata.get("acceptance")
+        return (
+            self.status == "completed" and self.error is None
+            and self.metadata.get("outcome") == "verified_success"
+            and isinstance(acceptance, dict) and acceptance.get("verdict") == "accepted"
+            and acceptance.get("strength") in {"deterministic", "external"}
+            and isinstance(self.metadata.get("candidate_id"), str)
+            and acceptance.get("candidate_id") == self.metadata["candidate_id"]
+            and acceptance.get("content_sha256") == hashlib.sha256(self.raw_content.encode()).hexdigest()
+            and acceptance.get("output_sha256") == candidate_output_digest(self.output)
+        )
+
+    @property
+    def termination_reason(self) -> str | None:
+        if self.status in {"created", "running", "pending", "interrupted"}:
+            return None
+        if self.verified:
+            return "acceptance_satisfied"
+        explicit = self.metadata.get("termination_reason")
+        if isinstance(explicit, str) and explicit not in {"completed", "pending_tool_result"}:
+            return explicit
+        if self.error is not None:
+            return self.error.kind
+        acceptance = self.metadata.get("acceptance")
+        if isinstance(acceptance, dict) and acceptance.get("verdict") == "rejected":
+            return "acceptance_rejected"
+        legacy_stop = self.metadata.get("stop_reason")
+        if isinstance(legacy_stop, str) and legacy_stop not in {"completed", "pending_tool_result"}:
+            return legacy_stop
+        return "candidate_submitted" if self.status == "completed" else self.status
 
     @property
     def failure_reason(self) -> str:
@@ -171,6 +234,9 @@ class AgentRunResult:
         return {
             "run_id": self.run_id,
             "status": self.status,
+            "outcome": self.outcome,
+            "termination_reason": self.termination_reason,
+            "verified": self.verified,
             "output": self.output,
             "raw_content": self.raw_content,
             "error": self.error.to_dict() if self.error is not None else None,
@@ -233,6 +299,7 @@ class AgentRunState:
     continued_from_run_id: str | None = None
     continuation_instruction_hash: str | None = None
     schema_version: int = RUN_SCHEMA_VERSION
+    objective_digest: str | None = None
 
     def transition(self, status: RunStatus) -> None:
         allowed: dict[RunStatus, set[RunStatus]] = {
@@ -266,6 +333,7 @@ class AgentRunState:
             "attempts": [attempt.to_dict() for attempt in self.attempts],
             "continued_from_run_id": self.continued_from_run_id,
             "continuation_instruction_hash": self.continuation_instruction_hash,
+            "objective_digest": self.objective_digest,
         }
 
     @classmethod
@@ -342,4 +410,5 @@ class AgentRunState:
                 if isinstance(payload.get("continuation_instruction_hash"), str) else None
             ),
             schema_version=max(schema_version, RUN_SCHEMA_VERSION) if isinstance(schema_version, int) else 0,
+            objective_digest=payload.get("objective_digest") if isinstance(payload.get("objective_digest"), str) else None,
         )

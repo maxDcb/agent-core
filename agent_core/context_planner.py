@@ -296,8 +296,12 @@ class LLMContextPlanner:
                 context_metadata=self.to_metadata(),
             )
 
-        optional_groups = [group for group in groups if group.index not in mandatory_indices]
-        for group in reversed(optional_groups):
+        optional_groups = sorted(
+            (group for group in groups if group.index not in mandatory_indices),
+            key=lambda group: (_group_retention(group), group.index),
+            reverse=True,
+        )
+        for group in optional_groups:
             candidate_indices = {*selected_indices, group.index}
             candidate_messages = _flatten_selected(groups, candidate_indices)
             candidate_tokens = estimate_llm_input_tokens(
@@ -306,7 +310,7 @@ class LLMContextPlanner:
                 options=options,
             )
             if candidate_tokens > max_input_tokens:
-                break
+                continue
             selected_indices.add(group.index)
 
         planned_messages = _flatten_selected(groups, selected_indices)
@@ -388,14 +392,32 @@ class LLMContextPlanner:
         self.usage.last_plan = plan.to_dict()
 
 
+def objective_message_index(messages: list[LLMMessage]) -> int:
+    """Locate the live objective, using position only for legacy unmarked transcripts."""
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].semantic_role == "objective":
+            return index
+    return next(
+        (index for index in range(len(messages) - 1, -1, -1)
+         if messages[index].role == "user" and messages[index].semantic_role is None),
+        -1,
+    )
+
+
+def _group_retention(group: _MessageGroup) -> int:
+    priorities = {"evidence": 4, "observation": 3, "hypothesis": 2, "runtime_guidance": 1, "plan": 1}
+    return max(
+        4 if message.metadata.get("context_archive_reference") else
+        3 if message.role == "tool" else priorities.get(message.semantic_role or "history", 0)
+        for message in group.messages
+    )
+
+
 def _group_messages(
     messages: list[LLMMessage], *, compact_current_turn: bool = False, preserve_latest: bool = True,
 ) -> list[_MessageGroup]:
     groups: list[_MessageGroup] = []
-    last_user_index = max(
-        (index for index, message in enumerate(messages) if message.role == "user"),
-        default=-1,
-    )
+    objective_index = objective_message_index(messages)
     index = 0
     while index < len(messages):
         start_index = index
@@ -403,7 +425,7 @@ def _group_messages(
         group_messages = [message]
         if (
             message.role == "user"
-            and (not compact_current_turn or start_index != last_user_index)
+            and (not compact_current_turn or start_index != objective_index)
             and index + 1 < len(messages)
             and messages[index + 1].role == "assistant"
             and not messages[index + 1].metadata.get("context_handoff")
@@ -430,22 +452,29 @@ def _group_messages(
                 index=group_index,
                 messages=group_messages,
                 mandatory=(
-                    message.role == "system"
+                    (message.role == "system" and message.semantic_role in {None, "application_instructions", "execution_constraints"})
+                    or any(item.semantic_role in {"objective", "application_instructions", "execution_constraints"}
+                           for item in group_messages)
                     or any(item.metadata.get("context_handoff") is True for item in group_messages)
-                    or start_index == last_user_index
-                    or (not compact_current_turn and last_user_index >= 0 and index > last_user_index)
+                    or start_index == objective_index
+                    or (
+                        not compact_current_turn and objective_index >= 0 and index > objective_index
+                        and message.semantic_role not in {"runtime_guidance", "plan", "hypothesis", "history"}
+                    )
                 ),
             )
         )
-    if compact_current_turn and preserve_latest and last_user_index >= 0:
-        last_user_group_index = next(
-            group.index for group in groups if group.messages[0] is messages[last_user_index]
+    if compact_current_turn and preserve_latest and objective_index >= 0:
+        objective_group_index = next(
+            group.index for group in groups if any(item is messages[objective_index] for item in group.messages)
         )
-        for group in reversed(groups[last_user_group_index + 1:]):
-            if group.messages[0].role not in {"system", "user"}:
+        for group in reversed(groups[objective_group_index + 1:]):
+            message = group.messages[0]
+            if (message.role not in {"system", "user"} and not message.metadata.get("context_handoff")
+                    and message.semantic_role not in {"runtime_guidance", "plan", "hypothesis", "history"}):
                 group.mandatory = True
                 break
-    if last_user_index < 0:
+    if objective_index < 0:
         for group in reversed(groups):
             if any(message.role != "system" for message in group.messages):
                 group.mandatory = True

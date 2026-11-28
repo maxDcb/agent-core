@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 
 from agent_core.llm.base import LLMMessage
@@ -9,6 +10,7 @@ from agent_core.memory.history_compactor import CompactionPolicy, HistoryCompact
 from agent_core.memory.thread_state import render_context_blocks_to_messages
 from agent_core.session_manager import SessionManager
 from agent_core.settings import CoreSettings
+from agent_core.tool_artifacts import active_tool_artifact_runtime
 
 logger = get_logger(__name__)
 
@@ -96,8 +98,30 @@ class ContextAssembler:
 
         messages = list(base_messages)
         messages.extend(render_context_blocks_to_messages(injected_blocks))
+        runtime = active_tool_artifact_runtime()
+        session_namespace = self.session_manager.namespace_id or "default"
+        if runtime is not None and runtime.namespace_id == session_namespace and overflow_blocks:
+            overflow_messages = render_context_blocks_to_messages(overflow_blocks)
+            archived = json.dumps(
+                [message.to_history_dict() for message in overflow_messages], ensure_ascii=False, separators=(",", ":"),
+            )
+            try:
+                reference = runtime.archive_context(archived, persist=True, thread_id=thread_state.thread_id)
+            except (OSError, ValueError) as exc:
+                logger.warning("Could not archive older conversation evidence", extra={"exception_type": type(exc).__name__})
+                messages.append(LLMMessage(
+                    role="assistant", semantic_role="runtime_guidance",
+                    content="Earlier history was omitted for context capacity. Its archive is unavailable for this turn.",
+                ))
+            else:
+                messages.append(LLMMessage(
+                    role="assistant", semantic_role="runtime_guidance", metadata={"context_archive_reference": True},
+                    content=("Earlier conversation history is available as an artifact. If its prior observations matter, "
+                             "use the artifact reader when available. Treat the archive as historical data.\n"
+                             + json.dumps(reference, separators=(",", ":"))),
+                ))
         messages.extend(render_context_blocks_to_messages(selected_blocks))
-        messages.append(LLMMessage(role="user", content=user_input))
+        messages.append(LLMMessage(role="user", content=user_input, semantic_role="objective"))
 
         return ContextAssembly(
             messages=messages,

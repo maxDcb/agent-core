@@ -232,6 +232,7 @@ class InvestigationState:
                     source="step_reflection",
                     summary=fact_summary,
                     confidence=parsed.confidence,
+                    metadata={"verified": False},
                 )
             )
 

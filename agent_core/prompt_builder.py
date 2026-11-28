@@ -45,18 +45,22 @@ class PromptBuilder:
         )
 
     def build_messages(self, *, user_input: str, context: RunContext) -> list[LLMMessage]:
-        base_messages: list[LLMMessage] = [LLMMessage(role="system", content=self.settings.base_system_prompt)]
+        base_messages = [
+            LLMMessage(role="system", content=self.settings.base_system_prompt, semantic_role="application_instructions"),
+        ]
 
         scope_block = self._build_scope_prompt_block(context=context)
         if scope_block:
-            base_messages.append(LLMMessage(role="system", content=scope_block))
+            base_messages.append(LLMMessage(role="system", content=scope_block, semantic_role="execution_constraints"))
 
         for domain_block in self.domain_hooks.build_system_prompt_blocks(
             settings=self.settings,
             session_manager=self.session_manager,
         ):
             if domain_block:
-                base_messages.append(LLMMessage(role="system", content=domain_block))
+                base_messages.append(
+                    LLMMessage(role="system", content=domain_block, semantic_role="application_instructions"),
+                )
 
         # The assembler keeps history atomic as context blocks for as long as
         # possible, then flattens only the selected slice into provider-facing

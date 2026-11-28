@@ -82,7 +82,7 @@ def derive_reflection_memory(
             "kind": "reflection",
             "summary": reflection.observation_summary,
             "origin": "reflection",
-            "confirmed_facts": reflection.new_facts,
+            "domain_extensions": {"model_interpretations": list(reflection.new_facts)},
             "open_hypotheses": reflection.updated_hypotheses,
             "rejected_hypotheses": reflection.rejected_hypotheses,
             "open_questions": reflection.remaining_gaps,

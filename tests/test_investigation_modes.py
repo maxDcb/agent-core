@@ -359,7 +359,7 @@ def test_investigation_conversational_finalization_uses_state_renderer_only_as_f
     )
 
     assert result.content.startswith("Investigation complete.")
-    assert "Established facts:" in result.content
+    assert "Provisional observations:" in result.content
     assert result.metadata["final_response_origin"] == "fallback"
     assert result.metadata["final_response_error_type"]
 
@@ -512,7 +512,10 @@ def test_domain_hooks_customize_investigation_prompts_and_guidance(tmp_path) -> 
     first_chat_system_messages = [message.content for message in provider.chat_messages[0] if message.role == "system"]
     assert any("Domain investigation guidance" in content for content in first_chat_system_messages)
     assert sum(content.startswith("Run mode: investigate.") for content in first_chat_system_messages) == 1
-    assert sum(content.startswith(INVESTIGATION_STATE_MESSAGE_PREFIX) for content in first_chat_system_messages) == 1
+    notes = [message for message in provider.chat_messages[0] if message.content.startswith(INVESTIGATION_STATE_MESSAGE_PREFIX)]
+    assert len(notes) == 1
+    assert notes[0].role == "assistant"
+    assert notes[0].semantic_role == "runtime_guidance"
 
 
 def test_investigation_internal_synthesis_can_use_dedicated_memory_provider(tmp_path) -> None:
@@ -585,7 +588,8 @@ def test_investigation_tool_result_updates_state_and_returns_state_answer(tmp_pa
         "reflection",
         "final_response",
     ]
-    assert journal.exchanges[1].confirmed_facts == ["echo returned fact"]
+    assert journal.exchanges[1].confirmed_facts == []
+    assert journal.exchanges[1].domain_extensions["model_interpretations"] == ["echo returned fact"]
     assert journal.turns[0].turn_summary
     assert journal.session_view is not None
     assert "Test objective" in journal.session_view.content
@@ -629,10 +633,10 @@ def test_investigation_reflection_can_resolve_previous_evidence_gap(tmp_path) ->
     second_iteration_state_messages = [
         message.content
         for message in provider.chat_messages[1]
-        if message.role == "system" and message.content.startswith(INVESTIGATION_STATE_MESSAGE_PREFIX)
+        if message.semantic_role == "runtime_guidance" and message.content.startswith(INVESTIGATION_STATE_MESSAGE_PREFIX)
     ]
     assert len(second_iteration_state_messages) == 1
-    assert "When next_actions is non-empty" in second_iteration_state_messages[0]
+    assert "provisional controller notes" in second_iteration_state_messages[0]
     second_iteration_state = json.loads(second_iteration_state_messages[0].splitlines()[-1])
     assert second_iteration_state["facts"][0]["summary"] == "navigation succeeded"
     assert second_iteration_state["evidence_gaps"] == ["browser_snapshot not yet performed"]
@@ -736,7 +740,7 @@ def test_investigation_keeps_tool_history_after_reflection_recovery(tmp_path, ba
     )
     state_messages = [
         message.content for message in provider.chat_messages[1]
-        if message.role == "system" and message.content.startswith(INVESTIGATION_STATE_MESSAGE_PREFIX)
+        if message.semantic_role == "runtime_guidance" and message.content.startswith(INVESTIGATION_STATE_MESSAGE_PREFIX)
     ]
     assert json.loads(state_messages[0].splitlines()[-1])["facts"] == []
 
@@ -831,13 +835,14 @@ def test_investigation_stops_at_max_iterations_with_budget_answer(tmp_path) -> N
     assert "open gap" in result.content
 
 
-def test_investigation_stops_after_no_progress(tmp_path) -> None:
+@pytest.mark.parametrize("backend", ["native", "langgraph"])
+def test_repeated_investigation_action_is_advisory(tmp_path, backend) -> None:
     provider = ScriptedProvider(
-        chat=[tool_call()],
-        reflections=[reflection_payload(observation_summary="", confidence=0.0)],
-        decisions=[decision_payload("continue")],
+        chat=[tool_call(), tool_call(call_id="call-2"), LLMCompletionResult(content="A later answer")],
+        reflections=[reflection_payload(observation_summary="", confidence=0.0)] * 2,
+        decisions=[decision_payload("continue")] * 2,
     )
-    orchestrator = build_orchestrator(tmp_path, provider)
+    orchestrator = build_orchestrator(tmp_path, provider, agent_kernel_backend=backend)
 
     result = run_turn(
         orchestrator,
@@ -850,7 +855,9 @@ def test_investigation_stops_after_no_progress(tmp_path) -> None:
         ),
     )
 
-    assert result.metadata["stop_reason"] == "no_progress"
+    assert result.content == "A later answer"
+    assert result.metadata["stop_reason"] != "no_progress"
+    assert any("Recent actions repeated" in message.content for message in provider.chat_messages[2])
 
 
 def test_investigation_stops_at_max_tool_calls(tmp_path) -> None:
@@ -957,7 +964,7 @@ def test_final_critique_rejected_continues_when_budget_remains(tmp_path) -> None
     revised_iteration_state_messages = [
         message.content
         for message in provider.chat_messages[1]
-        if message.role == "system" and message.content.startswith(INVESTIGATION_STATE_MESSAGE_PREFIX)
+        if message.semantic_role == "runtime_guidance" and message.content.startswith(INVESTIGATION_STATE_MESSAGE_PREFIX)
     ]
     assert len(revised_iteration_state_messages) == 1
     revised_iteration_state = json.loads(revised_iteration_state_messages[0].splitlines()[-1])

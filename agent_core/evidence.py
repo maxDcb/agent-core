@@ -34,10 +34,12 @@ def _byte_preview(value: str, limit: int) -> str:
 
 @dataclass(frozen=True, slots=True)
 class EvidencePolicy:
-    """Opt in to retaining tool arguments or excerpts in the local journal."""
+    """Opt in to retaining sensitive content in the local journal."""
 
     include_arguments: bool = False
     preview_bytes: int = 0
+    retain_model_responses: bool = False
+    max_reads_per_run: int = 40
 
     def __post_init__(self) -> None:
         if not isinstance(self.include_arguments, bool):
@@ -46,6 +48,10 @@ class EvidencePolicy:
             raise ValueError("preview_bytes must be an integer from 0 to 4096")
         if not 0 <= self.preview_bytes <= 4_096:
             raise ValueError("preview_bytes must be an integer from 0 to 4096")
+        if not isinstance(self.retain_model_responses, bool):
+            raise ValueError("retain_model_responses must be a boolean")
+        if type(self.max_reads_per_run) is not int or not 0 <= self.max_reads_per_run <= 1_000:
+            raise ValueError("max_reads_per_run must be an integer from 0 to 1000")
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,6 +317,24 @@ def execute_evidence_tool(name: str, arguments: dict[str, Any]) -> ToolResult | 
     if scope is None:
         return ToolResult(ok=False, content="Evidence lookup is unavailable outside an active run journal.")
     ledger = EvidenceLedger(scope.journal, policy=scope.evidence_policy)
+    limit_per_run = ledger.policy.max_reads_per_run
+    previous_reads = (
+        scope.journal.read(
+            namespace_id=scope.namespace_id, run_id=scope.run_id, kind="evidence.lookup",
+            limit=limit_per_run,
+        ) if limit_per_run else []
+    )
+    if len(previous_reads) >= limit_per_run:
+        return ToolResult(
+            ok=False,
+            content="The evidence lookup allowance for this run is exhausted.",
+            error_code="evidence_read_budget_exhausted",
+            metadata={"evidence_read_budget_exhausted": True},
+        )
+    scope.journal.append(
+        namespace_id=scope.namespace_id, run_id=scope.run_id, kind="evidence.lookup", payload={},
+        attempt_id=scope.attempt_id,
+    )
     try:
         limit = arguments.get("limit", 10)
         max_bytes = arguments.get("max_bytes", 4_096)

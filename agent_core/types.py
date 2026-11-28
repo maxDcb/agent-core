@@ -12,6 +12,17 @@ ToolExecutionStatus: TypeAlias = Literal[
     "invalid_arguments",
     "execution_failed",
     "budget_exhausted",
+    "unknown_tool",
+    "constraint_failed",
+    "transient_failure",
+    "permanent_failure",
+    "timeout",
+    "cancelled",
+    "ambiguous_effect",
+]
+ToolFailureStatus: TypeAlias = Literal[
+    "tool_error", "constraint_failed", "transient_failure", "permanent_failure",
+    "timeout", "cancelled", "ambiguous_effect",
 ]
 
 AgentTurnStatus: TypeAlias = Literal["completed", "pending_tool_result"]
@@ -80,6 +91,9 @@ class ToolResult:
     metadata: dict[str, Any] = field(default_factory=dict)
     pending: bool = False
     pending_id: str | None = None
+    failure_status: ToolFailureStatus = "tool_error"
+    error_code: str | None = None
+    retryable: bool = False
 
     @classmethod
     def pending_result(

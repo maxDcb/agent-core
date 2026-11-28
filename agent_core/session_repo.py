@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Protocol
@@ -10,10 +14,34 @@ from typing import Protocol
 from agent_core.logging_utils import get_logger
 from agent_core.memory.context_block import ContextBlock
 from agent_core.memory.journal import IncrementalMemoryJournal
+from agent_core.run_store import JsonFileRunStore, RunExecutionBusyError
 from agent_core.run_trace import RunTrace
 from agent_core.types import SessionState, build_empty_session_state
 
 logger = get_logger(__name__)
+_NAMESPACE_KEY_PREFIX = "agent-core-namespace:"
+
+
+class SessionConflictError(RuntimeError):
+    """A newer session revision or another worker owns the requested session."""
+
+
+def normalize_session_namespace(namespace_id: str | None) -> str | None:
+    return namespace_id if namespace_id not in {None, "default"} else None
+
+
+def _custom_store_key(session_id: str, namespace_id: str | None) -> str:
+    if namespace_id is None:
+        if session_id.startswith(_NAMESPACE_KEY_PREFIX):
+            raise ValueError("Session ID uses a reserved storage prefix")
+        return session_id
+    encoded = urlsafe_b64encode(json.dumps([namespace_id, session_id], ensure_ascii=True).encode()).decode()
+    return _NAMESPACE_KEY_PREFIX + encoded
+
+
+def _session_revision(state: SessionState) -> int:
+    revision = state.get("meta", {}).get("revision", 0)
+    return revision if isinstance(revision, int) and not isinstance(revision, bool) and revision >= 0 else 0
 
 
 class SessionStore(Protocol):
@@ -58,23 +86,62 @@ class SessionRepository:
             return session_directory
         raise AttributeError("The configured session store does not expose a filesystem session_directory")
 
-    def load(self, session_id: str) -> SessionState:
-        return self.store.load(session_id)
+    def load(self, session_id: str, *, namespace_id: str | None = None) -> SessionState:
+        ns = normalize_session_namespace(namespace_id)
+        if isinstance(self.store, JsonFileSessionStore) and ns is not None:
+            return self.store.load(session_id, namespace_id=ns)
+        state = self.store.load(_custom_store_key(session_id, ns))
+        if ns is not None:
+            state = {**state, "meta": {**state.get("meta", {}), "session_id": session_id, "namespace_id": ns}}
+        return state
 
-    def save(self, session_id: str, state: SessionState) -> None:
-        self.store.save(session_id, state)
+    def save(self, session_id: str, state: SessionState, *, namespace_id: str | None = None) -> None:
+        ns = normalize_session_namespace(namespace_id)
+        if isinstance(self.store, JsonFileSessionStore) and ns is not None:
+            self.store.save(session_id, state, namespace_id=ns)
+        else:
+            self.store.save(_custom_store_key(session_id, ns), state)
 
-    def save_run_trace(self, session_id: str, trace_payload: dict[str, object]) -> None:
-        self.store.save_run_trace(session_id, trace_payload)
+    def save_run_trace(
+        self, session_id: str, trace_payload: dict[str, object], *, namespace_id: str | None = None,
+    ) -> None:
+        ns = normalize_session_namespace(namespace_id)
+        if isinstance(self.store, JsonFileSessionStore) and ns is not None:
+            self.store.save_run_trace(session_id, trace_payload, namespace_id=ns)
+        else:
+            self.store.save_run_trace(_custom_store_key(session_id, ns), trace_payload)
 
-    def load_run_trace(self, session_id: str, run_id: str) -> dict[str, object] | None:
-        return self.store.load_run_trace(session_id, run_id)
+    def load_run_trace(
+        self, session_id: str, run_id: str, *, namespace_id: str | None = None,
+    ) -> dict[str, object] | None:
+        ns = normalize_session_namespace(namespace_id)
+        if isinstance(self.store, JsonFileSessionStore) and ns is not None:
+            return self.store.load_run_trace(session_id, run_id, namespace_id=ns)
+        return self.store.load_run_trace(_custom_store_key(session_id, ns), run_id)
 
-    def list_run_traces(self, session_id: str) -> list[dict[str, object]]:
-        return self.store.list_run_traces(session_id)
+    def list_run_traces(self, session_id: str, *, namespace_id: str | None = None) -> list[dict[str, object]]:
+        ns = normalize_session_namespace(namespace_id)
+        if isinstance(self.store, JsonFileSessionStore) and ns is not None:
+            return self.store.list_run_traces(session_id, namespace_id=ns)
+        return self.store.list_run_traces(_custom_store_key(session_id, ns))
 
-    def list_session_ids(self) -> list[str]:
-        return self.store.list_session_ids()
+    def list_session_ids(self, *, namespace_id: str | None = None) -> list[str]:
+        ns = normalize_session_namespace(namespace_id)
+        if isinstance(self.store, JsonFileSessionStore) and ns is not None:
+            return self.store.list_session_ids(namespace_id=ns)
+        ids = self.store.list_session_ids()
+        if ns is None:
+            return [session_id for session_id in ids if not session_id.startswith(_NAMESPACE_KEY_PREFIX)]
+        decoded = (
+            json.loads(urlsafe_b64decode(session_id.removeprefix(_NAMESPACE_KEY_PREFIX)))
+            for session_id in ids if session_id.startswith(_NAMESPACE_KEY_PREFIX)
+        )
+        return sorted(session_id for namespace, session_id in decoded if namespace == ns)
+
+    def acquire_session(self, session_id: str, *, namespace_id: str | None = None) -> AbstractContextManager[None]:
+        if isinstance(self.store, JsonFileSessionStore):
+            return self.store.acquire_session(session_id, namespace_id=normalize_session_namespace(namespace_id))
+        return nullcontext()
 
     def describe(self) -> dict[str, object]:
         return self.store.describe()
@@ -87,6 +154,8 @@ class JsonFileSessionStore:
         self.session_directory = self.default_session_file.parent
         self.session_directory.mkdir(parents=True, exist_ok=True)
         self.storage_backend = "json"
+        self._scope_locks = JsonFileRunStore(self.session_directory / ".session-scope-locks")
+        self._write_locks = JsonFileRunStore(self.session_directory / ".session-write-locks")
         logger.debug(
             "Session repository ready",
             extra={
@@ -95,8 +164,9 @@ class JsonFileSessionStore:
             },
         )
 
-    def load(self, session_id: str) -> SessionState:
-        session_file = self._resolve_session_file(session_id)
+    def load(self, session_id: str, *, namespace_id: str | None = None) -> SessionState:
+        namespace_id = normalize_session_namespace(namespace_id)
+        session_file = self._resolve_session_file(session_id, namespace_id=namespace_id)
         if not session_file.exists():
             logger.info("Session file does not exist yet; using empty state", extra={"session_file": str(session_file)})
             return build_empty_session_state(session_id=session_id, storage_backend=self.storage_backend)
@@ -114,6 +184,11 @@ class JsonFileSessionStore:
             return build_empty_session_state(session_id=session_id, storage_backend=self.storage_backend)
         normalized = self._normalize_state(state, session_id=session_id)
         normalized_meta = normalized.setdefault("meta", {})
+        observed_session_id = normalized_meta.get("session_id")
+        if observed_session_id is not None and observed_session_id != session_id:
+            raise SessionConflictError(f"Stored identity differs for session {session_id!r}")
+        if namespace_id is not None and normalized_meta.get("namespace_id") != namespace_id:
+            raise SessionConflictError(f"Stored namespace differs for session {session_id!r}")
         normalized_meta["session_id"] = session_id
         normalized_meta["storage_backend"] = self.storage_backend
         logger.info(
@@ -126,26 +201,52 @@ class JsonFileSessionStore:
         )
         return normalized
 
-    def save(self, session_id: str, state: SessionState) -> None:
-        # Replace-on-write avoids leaving a partially written session file behind on normal save paths.
-        session_file = self._resolve_session_file(session_id)
-        logger.trace("Saving session state", extra={"session_file": str(session_file), "session_id": session_id})
-        self._atomic_write_json(session_file, state)
+    @contextmanager
+    def acquire_session(self, session_id: str, *, namespace_id: str | None = None) -> Iterator[None]:
+        session_file = self._resolve_session_file(session_id, namespace_id=namespace_id)
+        try:
+            with self._scope_locks.acquire_execution(namespace_id="session", run_id=str(session_file.resolve())):
+                yield
+        except RunExecutionBusyError as exc:
+            raise SessionConflictError(f"Another worker is executing session {session_id!r}") from exc
 
-    def save_run_trace(self, session_id: str, trace_payload: dict[str, object]) -> None:
+    def save(self, session_id: str, state: SessionState, *, namespace_id: str | None = None) -> None:
+        # Replace-on-write avoids leaving a partially written session file behind on normal save paths.
+        namespace_id = normalize_session_namespace(namespace_id)
+        session_file = self._resolve_session_file(session_id, namespace_id=namespace_id)
+        logger.trace("Saving session state", extra={"session_file": str(session_file), "session_id": session_id})
+        expected = _session_revision(state)
+        try:
+            with self._write_locks.acquire_execution(namespace_id="session", run_id=str(session_file.resolve())):
+                actual = _session_revision(self.load(session_id, namespace_id=namespace_id))
+                if expected != actual:
+                    raise SessionConflictError(f"Stale session revision for {session_id!r}: expected {expected}, found {actual}")
+                meta = {**state.get("meta", {}), "session_id": session_id, "revision": actual + 1}
+                if namespace_id is not None:
+                    meta["namespace_id"] = namespace_id
+                self._atomic_write_json(session_file, {**state, "meta": meta})
+                state.setdefault("meta", {}).update(meta)
+        except RunExecutionBusyError as exc:
+            raise SessionConflictError(f"Another worker is writing session {session_id!r}") from exc
+
+    def save_run_trace(
+        self, session_id: str, trace_payload: dict[str, object], *, namespace_id: str | None = None,
+    ) -> None:
         run_id = trace_payload.get("run_id")
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("Run trace payload must include a non-empty run_id")
 
-        trace_file = self._resolve_trace_file(session_id=session_id, run_id=run_id)
+        trace_file = self._resolve_trace_file(session_id=session_id, run_id=run_id, namespace_id=namespace_id)
         logger.trace(
             "Saving run trace",
             extra={"trace_file": str(trace_file), "session_id": session_id, "run_id": run_id},
         )
         self._atomic_write_json(trace_file, trace_payload)
 
-    def load_run_trace(self, session_id: str, run_id: str) -> dict[str, object] | None:
-        trace_file = self._resolve_trace_file(session_id=session_id, run_id=run_id)
+    def load_run_trace(
+        self, session_id: str, run_id: str, *, namespace_id: str | None = None,
+    ) -> dict[str, object] | None:
+        trace_file = self._resolve_trace_file(session_id=session_id, run_id=run_id, namespace_id=namespace_id)
         if not trace_file.exists():
             return None
         try:
@@ -160,8 +261,8 @@ class JsonFileSessionStore:
             return None
         return payload if isinstance(payload, dict) else None
 
-    def list_run_traces(self, session_id: str) -> list[dict[str, object]]:
-        trace_dir = self._resolve_trace_directory(session_id)
+    def list_run_traces(self, session_id: str, *, namespace_id: str | None = None) -> list[dict[str, object]]:
+        trace_dir = self._resolve_trace_directory(session_id, namespace_id=namespace_id)
         if not trace_dir.exists():
             return []
 
@@ -183,16 +284,30 @@ class JsonFileSessionStore:
             reverse=True,
         )
 
-    def list_session_ids(self) -> list[str]:
+    def list_session_ids(self, *, namespace_id: str | None = None) -> list[str]:
+        namespace_id = normalize_session_namespace(namespace_id)
         session_ids: set[str] = set()
-        if not self.session_directory.exists():
+        namespace_directory = self._namespace_directory(namespace_id)
+        if not namespace_directory.exists():
             return []
-        for session_dir in self.session_directory.iterdir():
+        for session_dir in namespace_directory.iterdir():
             if not session_dir.is_dir():
                 continue
             session_file = session_dir / f"{session_dir.name}.json"
-            if session_file.exists():
+            if not session_file.exists():
+                continue
+            if namespace_id is None:
                 session_ids.add(session_dir.name)
+                continue
+            try:
+                state = json.loads(session_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            meta = state.get("meta") if isinstance(state, dict) else None
+            if isinstance(meta, dict) and meta.get("namespace_id") == namespace_id:
+                session_id = meta.get("session_id")
+                if isinstance(session_id, str):
+                    session_ids.add(session_id)
         return sorted(session_ids)
 
     def describe(self) -> dict[str, object]:
@@ -261,18 +376,27 @@ class JsonFileSessionStore:
 
         return normalized
 
-    def _resolve_session_file(self, session_id: str) -> Path:
-        sanitized_session_id = self._sanitize_session_id(session_id)
-        return self._resolve_session_directory(session_id) / f"{sanitized_session_id}.json"
+    def _resolve_session_file(self, session_id: str, *, namespace_id: str | None = None) -> Path:
+        directory = self._resolve_session_directory(session_id, namespace_id=namespace_id)
+        return directory / f"{directory.name}.json"
 
-    def _resolve_session_directory(self, session_id: str) -> Path:
-        return self.session_directory / self._sanitize_session_id(session_id)
+    def _namespace_directory(self, namespace_id: str | None) -> Path:
+        if namespace_id is None:
+            return self.session_directory
+        return self.session_directory / ".namespaces" / sha256(namespace_id.encode()).hexdigest()
 
-    def _resolve_trace_directory(self, session_id: str) -> Path:
-        return self._resolve_session_directory(session_id) / "traces"
+    def _resolve_session_directory(self, session_id: str, *, namespace_id: str | None = None) -> Path:
+        namespace_id = normalize_session_namespace(namespace_id)
+        key = self._sanitize_session_id(session_id) if namespace_id is None else sha256(session_id.encode()).hexdigest()
+        return self._namespace_directory(namespace_id) / key
 
-    def _resolve_trace_file(self, *, session_id: str, run_id: str) -> Path:
-        return self._resolve_trace_directory(session_id) / f"{self._sanitize_session_id(run_id)}.json"
+    def _resolve_trace_directory(self, session_id: str, *, namespace_id: str | None = None) -> Path:
+        return self._resolve_session_directory(session_id, namespace_id=namespace_id) / "traces"
+
+    def _resolve_trace_file(self, *, session_id: str, run_id: str, namespace_id: str | None = None) -> Path:
+        trace_dir = self._resolve_trace_directory(session_id, namespace_id=namespace_id)
+        key = self._sanitize_session_id(run_id) if namespace_id in {None, "default"} else sha256(run_id.encode()).hexdigest()
+        return trace_dir / f"{key}.json"
 
     def _sanitize_session_id(self, session_id: str) -> str:
         sanitized = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in session_id).strip("._")

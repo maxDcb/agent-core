@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any, Literal, Protocol, cast
 
 from agent_core.agent_graph.state import (
@@ -9,9 +10,10 @@ from agent_core.agent_graph.state import (
     normalize_agent_kernel_backend,
 )
 from agent_core.execution_context import ExecutionContext
-from agent_core.llm.base import LLMCompletionResult, LLMMessage
+from agent_core.llm.base import LLMCallOptions, LLMCompletionResult, LLMMessage
 from agent_core.llm.errors import LLMProviderError
 from agent_core.logging_utils import get_logger, safe_preview
+from agent_core.run_options import RunOptions
 from agent_core.run_trace import RunTrace
 from agent_core.settings import CoreSettings
 from agent_core.tool_artifacts import active_tool_artifact_runtime
@@ -43,7 +45,13 @@ class DirectTurnOperations(Protocol):
         related_tool_call_id: str | None = None,
     ) -> None: ...
 
-    def _call_model_once(self, *, messages: list[LLMMessage]) -> LLMCompletionResult: ...
+    def _call_model_once(
+        self, *, messages: list[LLMMessage], options: LLMCallOptions | None = None,
+    ) -> LLMCompletionResult: ...
+
+    def _evaluate_conversation_candidate(
+        self, *, objective: str, content: str, messages: list[LLMMessage], tool_calls_used: int,
+    ) -> tuple[dict[str, Any], LLMMessage | None]: ...
 
     def _handle_provider_failure(
         self,
@@ -107,6 +115,7 @@ class DirectTurnNodes:
         tool_calls_used: int,
         exchange_index: int,
         trace: RunTrace | None,
+        options: RunOptions,
         resume_tool_step: ToolExecutionStepResult | None = None,
     ) -> AgentGraphState:
         return AgentGraphState(
@@ -126,6 +135,19 @@ class DirectTurnNodes:
             tool_step=resume_tool_step,
             result=resume_tool_step.pending_result if resume_tool_step is not None else None,
             entrypoint="after_tools" if resume_tool_step is not None else "model",
+            max_tool_calls=min(options.max_tool_calls, self.operations.settings.max_tool_calls_per_turn),
+            options=options,
+            call_options=(
+                LLMCallOptions(
+                    max_output_tokens=self.operations.settings.llm_max_output_tokens,
+                    reasoning_effort=options.reasoning_effort,
+                    reasoning_summary=options.reasoning_summary,
+                )
+                if options.reasoning_effort is not None
+                or options.reasoning_summary is not None
+                or self.operations.settings.llm_max_output_tokens is not None
+                else None
+            ),
         )
 
     @staticmethod
@@ -181,7 +203,7 @@ class DirectTurnNodes:
             },
         )
         try:
-            llm_response = self.operations._call_model_once(messages=messages)
+            llm_response = self.operations._call_model_once(messages=messages, options=state["call_options"])
         except LLMProviderError as exc:
             if exc.kind == "context_overflow" and any(message.role == "tool" for message in messages):
                 return {"result": self.operations._complete_capacity_exhausted(
@@ -227,6 +249,22 @@ class DirectTurnNodes:
             tool_calls=list(llm_response.tool_calls),
         )
         messages.append(assistant_message)
+        if llm_response.stop_reason in {"output_truncation", "refusal", "continuation_required"}:
+            reason = llm_response.stop_reason
+            return {
+                "messages": messages,
+                "model_call_index": model_call_index,
+                "result": AgentTurnResult(
+                    status="completed",
+                    content=llm_response.content,
+                    metadata={
+                        "outcome": "partial_result" if reason == "output_truncation" else "inconclusive",
+                        "stop_reason": reason,
+                        "iterations_used": model_call_index,
+                        "tool_calls_used": state["tool_calls_used"],
+                    },
+                ),
+            }
         self.operations._record_trace_event(
             state["trace"],
             event_type="assistant_response_received",
@@ -251,7 +289,7 @@ class DirectTurnNodes:
             recovery = artifact_runtime.read_recovery_message(
                 previous_step.tool_messages,
                 previous_step.tool_statuses,
-                allow_application_tools=state["tool_calls_used"] < self.operations.settings.max_tool_calls_per_turn,
+                allow_application_tools=state["tool_calls_used"] < state["max_tool_calls"],
             )
             if recovery is not None:
                 messages.append(recovery)
@@ -262,6 +300,18 @@ class DirectTurnNodes:
                     iteration=model_call_index,
                     payload={"attempt": artifact_runtime.usage.recovery_attempts},
                 )
+        if not assistant_message.tool_calls and recovery is None:
+            result_metadata, feedback = self.operations._evaluate_conversation_candidate(
+                objective=state["user_input"],
+                content=assistant_message.content,
+                messages=messages,
+                tool_calls_used=state["tool_calls_used"],
+            )
+            if feedback is not None:
+                messages.append(feedback)
+                recovery = feedback
+            else:
+                assistant_message.metadata.update(result_metadata)
         return {
             "messages": messages,
             "model_call_index": model_call_index,
@@ -292,7 +342,15 @@ class DirectTurnNodes:
         )
         self.operations._refresh_memory_after_turn(turn_index=state["turn_index"])
         logger.info("Completing run_turn without additional tool calls")
-        return {"result": AgentTurnResult(status="completed", content=assistant_message.content)}
+        return {"result": AgentTurnResult(
+            status="completed",
+            content=assistant_message.content,
+            metadata={
+                **assistant_message.metadata,
+                "iterations_used": state["model_call_index"],
+                "tool_calls_used": state["tool_calls_used"],
+            },
+        )}
 
     def execute_tools(self, state: AgentGraphState) -> AgentGraphUpdate:
         assistant_message = state["assistant_message"]
@@ -307,8 +365,10 @@ class DirectTurnNodes:
             exchange_index=state["exchange_index"],
             tool_calls_used=state["tool_calls_used"],
             assistant_message=assistant_message,
-            max_tool_calls=self.operations.settings.max_tool_calls_per_turn,
+            max_tool_calls=state["max_tool_calls"],
             pending_metadata_extra={
+                "mode": "direct",
+                "run_options": asdict(state["options"]),
                 "agent_graph_checkpoint": build_graph_checkpoint(
                     graph="direct",
                     backend=normalize_agent_kernel_backend(self.operations.settings.agent_kernel_backend),
@@ -357,7 +417,13 @@ class DirectTurnNodes:
             assistant_content=message,
         )
         self.operations._refresh_memory_after_turn(turn_index=state["turn_index"])
-        return {"result": AgentTurnResult(status="completed", content=message)}
+        return {"result": AgentTurnResult(
+            status="completed", content=message,
+            metadata={
+                "outcome": "partial_result", "stop_reason": "max_tool_calls",
+                "iterations_used": state["model_call_index"], "tool_calls_used": state["tool_calls_used"],
+            },
+        )}
 
 
 class DirectTurnKernel(Protocol):

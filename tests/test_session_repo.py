@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+from threading import Event, Thread
 
-from agent_core.session_repo import SessionRepository
+import pytest
+
+from agent_core.session_manager import SessionManager
+from agent_core.session_repo import SessionConflictError, SessionRepository
 from agent_core.types import SessionState, build_empty_session_state
 
 
@@ -103,3 +107,89 @@ def test_session_repository_can_delegate_to_custom_store() -> None:
     assert repo.load("memory-session")["tool_history"][0]["tool_name"] == "noop"
     assert repo.load_run_trace("memory-session", "run-1")["run_id"] == "run-1"
     assert repo.describe() == {"backend": "memory"}
+
+
+@pytest.mark.parametrize("custom_store", [False, True])
+def test_session_and_trace_identity_includes_namespace(tmp_path, custom_store) -> None:
+    repo = (
+        SessionRepository(store=InMemorySessionStore())
+        if custom_store else SessionRepository(tmp_path / "session.json")
+    )
+    session_id = "shared-thread"
+    for namespace_id in (None, "tenant-a", "tenant-b"):
+        state = repo.load(session_id, namespace_id=namespace_id)
+        assert state["tool_history"] == []
+        state["tool_history"].append({"scope": namespace_id})
+        repo.save(session_id, state, namespace_id=namespace_id)
+        repo.save_run_trace(session_id, {"run_id": "shared-run", "scope": namespace_id}, namespace_id=namespace_id)
+
+    for namespace_id in (None, "tenant-a", "tenant-b"):
+        assert repo.load(session_id, namespace_id=namespace_id)["tool_history"] == [{"scope": namespace_id}]
+        trace = repo.load_run_trace(session_id, "shared-run", namespace_id=namespace_id)
+        assert trace is not None and trace["scope"] == namespace_id
+        assert repo.list_session_ids(namespace_id=namespace_id) == [session_id]
+
+
+def test_json_file_session_rejects_stale_revision_after_other_worker_writes(tmp_path) -> None:
+    left = SessionRepository(tmp_path / "session.json")
+    right = SessionRepository(tmp_path / "session.json")
+    stale = left.load("same-thread", namespace_id="tenant")
+    latest = right.load("same-thread", namespace_id="tenant")
+    latest["tool_history"].append({"writer": "right"})
+    right.save("same-thread", latest, namespace_id="tenant")
+
+    stale["tool_history"].append({"writer": "left"})
+    with pytest.raises(SessionConflictError, match="Stale session revision"):
+        left.save("same-thread", stale, namespace_id="tenant")
+    assert left.load("same-thread", namespace_id="tenant")["tool_history"] == [{"writer": "right"}]
+
+
+def test_file_backed_session_managers_fence_concurrent_owners(tmp_path) -> None:
+    left = SessionManager(SessionRepository(tmp_path / "session.json"))
+    right = SessionManager(SessionRepository(tmp_path / "session.json"))
+    with left.session_scope("shared", namespace_id="tenant-a"):
+        with pytest.raises(SessionConflictError, match="Another worker is executing"):
+            with right.session_scope("shared", namespace_id="tenant-a"):
+                pytest.fail("Overlapping ownership must be denied")
+        with right.session_scope("shared", namespace_id="tenant-b"):
+            right.set_meta_value("owner", "right")
+        left.set_meta_value("owner", "left")
+
+    with right.session_scope("shared", namespace_id="tenant-a"):
+        assert right.get_state()["meta"]["owner"] == "left"
+
+
+def test_session_load_failure_releases_scope_and_restores_binding(tmp_path, monkeypatch) -> None:
+    repo = SessionRepository(tmp_path / "session.json")
+    manager = SessionManager(repo)
+    real_load = repo.load
+
+    def failed_load(session_id, *, namespace_id=None):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(repo, "load", failed_load)
+    with pytest.raises(OSError, match="disk unavailable"):
+        with manager.session_scope("faulted", namespace_id="tenant"):
+            pytest.fail("Scope must not enter without persisted state")
+    assert manager.session_id == "default"
+    assert manager.namespace_id is None
+
+    monkeypatch.setattr(repo, "load", real_load)
+    attempted = Event()
+    errors = []
+
+    def reclaim_scope():
+        try:
+            with manager.session_scope("faulted", namespace_id="tenant"):
+                manager.set_meta_value("recovered", True)
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            attempted.set()
+
+    worker = Thread(target=reclaim_scope, daemon=True)
+    worker.start()
+    assert attempted.wait(5), "Session lock remained held after loading failed"
+    worker.join()
+    assert errors == []
+    assert repo.load("faulted", namespace_id="tenant")["meta"]["recovered"] is True

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import replace
 from uuid import uuid4
 
@@ -70,7 +72,7 @@ class ConversationAgent:
                 thread_id=thread_id,
                 context=bound_context,
                 user_input=user_input,
-                options=options or RunOptions.direct(),
+                options=options,
             )
 
     def resume(
@@ -138,21 +140,25 @@ class ConversationAgent:
         thread_id: str,
         context: RunContext,
         user_input: str,
-        options: RunOptions,
+        options: RunOptions | None,
     ) -> AgentRunResult:
         existing = self.run_store.load(namespace_id=context.namespace_id, run_id=context.run_id or "")
+        objective_digest = hashlib.sha256(user_input.encode()).hexdigest()
         if existing is not None:
             if existing.spec_id != "conversation_turn" or existing.context != context:
                 raise ValueError(f"Run id is already bound to a different request: {context.run_id}")
+            if existing.objective_digest is not None and existing.objective_digest != objective_digest:
+                raise ValueError(f"Run id is already bound to a different objective: {context.run_id}")
             if existing.result is not None:
                 return existing.result
             raise RuntimeError(f"Conversation run already exists without a result: {context.run_id}")
 
         state = AgentRunState(
             run_id=context.run_id or "",
-            strategy=options.mode,
+            strategy=options.mode if options is not None else "direct",
             spec_id="conversation_turn",
             context=context,
+            objective_digest=objective_digest,
         )
         self.run_store.create(state)
         state.transition("running")
@@ -185,11 +191,15 @@ class ConversationAgent:
         turn: AgentTurnResult,
         llm_calls: list[LLMCallRecord],
     ) -> AgentRunResult:
-        status: RunStatus = "pending" if turn.is_pending else "completed"
+        failed = turn.metadata.get("outcome") == "failed"
+        status: RunStatus = "pending" if turn.is_pending else "failed" if failed else "completed"
+        reason = str(turn.metadata.get("stop_reason") or "conversation_run_error")
         result = AgentRunResult(
             run_id=state.run_id,
             status=status,
             raw_content=turn.content,
+            output=json.loads(turn.content) if turn.metadata.get("final_output_mode") == "json_schema" else None,
+            error=AgentRunError(kind=reason, message=turn.content) if failed else None,
             tool_calls_used=int(turn.metadata.get("tool_calls_used", 0)),
             iterations=int(turn.metadata.get("iterations_used", 0)),
             llm_calls=list(llm_calls),
@@ -211,7 +221,9 @@ class ConversationAgent:
             if turn.pending_id
             else None
         )
-        attempt.finish("pending" if turn.is_pending else "completed")
+        attempt.finish("pending" if turn.is_pending else "failed" if failed else "completed",
+                       failure_reason=turn.content if failed else "")
+        state.error = result.error
         state.transition(status)
         self.run_store.save(state)
         return result

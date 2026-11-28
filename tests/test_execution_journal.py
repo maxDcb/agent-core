@@ -22,6 +22,18 @@ from agent_core.execution_journal import (
 )
 
 
+def test_evidence_read_allowance_persists_across_scopes(tmp_path):
+    journal = SqliteExecutionJournal(tmp_path / "execution.sqlite3")
+    policy = EvidencePolicy(max_reads_per_run=1)
+    with execution_journal_scope(journal, namespace_id="desk", run_id="run", evidence_policy=policy):
+        record_tool_evidence(tool_name="lookup", tool_call_id="call", status="ok", content="value")
+        first = execute_evidence_tool(EVIDENCE_TOOL_NAME, {})
+        assert first is not None and first.ok
+    with execution_journal_scope(journal, namespace_id="desk", run_id="run", evidence_policy=policy):
+        second = execute_evidence_tool(EVIDENCE_TOOL_NAME, {})
+        assert second is not None and second.error_code == "evidence_read_budget_exhausted"
+
+
 def test_journal_persists_scoped_sequences_under_concurrent_append(tmp_path):
     path = tmp_path / "events.sqlite3"
     first_writer = SqliteExecutionJournal(path)

@@ -129,6 +129,7 @@ def test_azure_anthropic_provider_builds_anthropic_foundry_client(monkeypatch) -
         "api_key": "test-key",
         "base_url": "https://example.services.ai.azure.com/anthropic",
         "timeout": 123.0,
+        "max_retries": 0,
         "default_headers": {"anthropic-version": "2024-10-01"},
         "default_query": None,
     }
