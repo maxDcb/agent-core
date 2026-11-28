@@ -17,6 +17,7 @@ public API may still evolve before `1.0.0`.
 - Bounded investigation state with auditable facts, gaps, actions and confidence
 - Run trace persistence with prompt snapshots, events and compact summaries
 - Generic structured task runner for bounded JSON-producing subtasks
+- Optional structured investigation runner with a checkpointed plan, after-tool revisions, and final draft critique
 - Tool registry and small tool protocol
 - Persisted, idempotent autonomous run lifecycle
 - Optional conversation threads and memory lifecycle helpers
@@ -45,6 +46,28 @@ and provide their own behavior through:
 
 This keeps the repository usable for many application domains instead of
 specializing it for one workflow.
+
+## Structured investigations
+
+Set `StructuredTaskSpec(investigation=True)` to select `StructuredInvestigationRunner`
+through `AgentRunService`. It uses the same tool registry, policy engine,
+artifact store, LLM budget, context planner, output contract, and run store as
+the ordinary structured runner. The task specification also accepts
+`reasoning_effort` for providers that support it.
+
+The runner synthesizes an initial plan, revises open gaps and next actions
+after each completed tool batch, and critiques the actual final response,
+including the provider's JSON contract output when one is required.
+These supervisory calls consume the same LLM budget and appear in run call
+telemetry. Their compact state is saved in the structured checkpoint and
+reintroduced as planning guidance. Model summaries are not promoted to
+verified evidence; applications must validate findings against tool output.
+If a supervisory synthesis fails, the run retains its usable work and records
+the warning in its investigation state. Model-derived planning suggestions are
+passed as untrusted data at user priority, never as system instructions. A
+final critique can request up to two bounded revisions; the task's normal
+iteration, tool, and LLM budgets still apply. Under a strict call budget,
+supervision yields capacity to execution and finalization.
 
 ## Install
 

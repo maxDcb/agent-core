@@ -61,7 +61,7 @@ from agent_core.types import ToolExecutionStatus, ToolResult
 
 logger = get_logger(__name__)
 
-StructuredTaskCheckpointPhase = Literal["model_request", "tools", "finalization", "result"]
+StructuredTaskCheckpointPhase = Literal["model_request", "tools", "finalization", "final_review", "result"]
 StructuredToolCallStatus = Literal["prepared", "running", "pending", "completed", "budget_exhausted"]
 StructuredFinalizationKind = Literal["contract", "budget"]
 StructuredResultKind = Literal["direct", "contract", "budget"]
@@ -222,11 +222,13 @@ class StructuredTaskSpec:
     output_contract: StructuredOutputContract | None = None
     model: str | None = None
     temperature: float | None = None
+    reasoning_effort: str | None = None
     max_tool_calls: int = 8
     max_iterations: int = 6
     llm_budget: LLMBudget | None = None
     llm_context_policy: LLMContextPolicy | None = None
     tool_artifact_policy: ToolArtifactPolicy | None = None
+    investigation: bool = False
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -245,8 +247,10 @@ class StructuredTaskSpec:
         if not isinstance(self.metadata, dict):
             self.metadata = {}
         self.model = _clean_string(self.model) or None
+        self.reasoning_effort = _clean_string(self.reasoning_effort) or None
         self.max_tool_calls = _clean_positive_int(self.max_tool_calls, default=8, minimum=0)
         self.max_iterations = _clean_positive_int(self.max_iterations, default=6, minimum=1)
+        self.investigation = bool(self.investigation)
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -290,6 +294,10 @@ class StructuredTaskSpec:
             payload["llm_context_policy"] = self.llm_context_policy.to_dict()
         if self.tool_artifact_policy is not None:
             payload["tool_artifact_policy"] = self.tool_artifact_policy.to_dict()
+        if self.reasoning_effort is not None:
+            payload["reasoning_effort"] = self.reasoning_effort
+        if self.investigation:
+            payload["investigation"] = True
         serialized = json.dumps(
             payload,
             ensure_ascii=False,
@@ -408,6 +416,10 @@ class StructuredTaskCheckpoint:
     llm_context_usage: LLMContextUsage = field(default_factory=LLMContextUsage)
     tool_artifact_policy: ToolArtifactPolicy = field(default_factory=ToolArtifactPolicy)
     tool_artifact_usage: ToolArtifactUsage = field(default_factory=ToolArtifactUsage)
+    investigation_state: dict[str, Any] | None = None
+    investigation_reflected_tool_count: int = 0
+    investigation_no_progress: int = 0
+    investigation_reviewed_message_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -432,6 +444,10 @@ class StructuredTaskCheckpoint:
             "llm_context_usage": self.llm_context_usage.to_dict(),
             "tool_artifact_policy": self.tool_artifact_policy.to_dict(),
             "tool_artifact_usage": self.tool_artifact_usage.to_dict(),
+            "investigation_state": self.investigation_state,
+            "investigation_reflected_tool_count": self.investigation_reflected_tool_count,
+            "investigation_no_progress": self.investigation_no_progress,
+            "investigation_reviewed_message_count": self.investigation_reviewed_message_count,
         }
 
     @classmethod
@@ -444,6 +460,7 @@ class StructuredTaskCheckpoint:
             "model_request",
             "tools",
             "finalization",
+            "final_review",
             "result",
         }:
             return None
@@ -498,6 +515,10 @@ class StructuredTaskCheckpoint:
             llm_context_usage=LLMContextUsage.from_any(payload.get("llm_context_usage")),
             tool_artifact_policy=tool_artifact_policy,
             tool_artifact_usage=ToolArtifactUsage.from_any(payload.get("tool_artifact_usage")),
+            investigation_state=(dict(payload["investigation_state"]) if isinstance(payload.get("investigation_state"), dict) else None),
+            investigation_reflected_tool_count=_clean_positive_int(payload.get("investigation_reflected_tool_count"), default=0),
+            investigation_no_progress=_clean_positive_int(payload.get("investigation_no_progress"), default=0),
+            investigation_reviewed_message_count=_clean_positive_int(payload.get("investigation_reviewed_message_count"), default=0),
         )
 
 
@@ -673,6 +694,13 @@ class StructuredTaskRunner:
                 kind="invalid_checkpoint",
                 message="Structured task finalization checkpoint has no finalization kind.",
             )
+        if checkpoint.phase == "final_review" and (
+            checkpoint.result_kind is None or checkpoint.messages[-1].role != "assistant"
+        ):
+            raise StructuredTaskRecoveryError(
+                kind="invalid_checkpoint",
+                message="Structured task final review checkpoint has no captured final response.",
+            )
         if checkpoint.phase == "result" and checkpoint.result_kind is None:
             raise StructuredTaskRecoveryError(
                 kind="invalid_checkpoint",
@@ -712,6 +740,9 @@ class StructuredTaskRunner:
         checkpoint: StructuredTaskCheckpoint,
         on_checkpoint: Callable[[StructuredTaskCheckpoint], None] | None,
     ) -> StructuredTaskResult | None:
+        self._prepare_model_request(spec=spec, checkpoint=checkpoint, on_checkpoint=on_checkpoint)
+        if checkpoint.phase != "model_request":
+            return None
         logger.debug(
             "Calling structured task LLM",
             extra={
@@ -723,7 +754,7 @@ class StructuredTaskRunner:
         try:
             llm_response = self._call_model_once(
                 spec=spec,
-                messages=checkpoint.messages,
+                messages=self._model_request_messages(spec=spec, checkpoint=checkpoint),
                 registry=registry,
                 final_output=not registry.list_tool_names(),
                 on_budget_reserved=lambda: self._emit_checkpoint(checkpoint, on_checkpoint),
@@ -799,8 +830,8 @@ class StructuredTaskRunner:
                 checkpoint.finalization_reason = "Investigation is complete."
                 checkpoint.raw_failure_content = llm_response.content
             else:
-                checkpoint.phase = "result"
                 checkpoint.result_kind = "direct"
+                checkpoint.phase = "final_review" if self._requires_final_review() else "result"
             self._emit_checkpoint(checkpoint, on_checkpoint)
             return None
 
@@ -816,6 +847,26 @@ class StructuredTaskRunner:
         checkpoint.next_tool_call_index = 0
         self._emit_checkpoint(checkpoint, on_checkpoint)
         return None
+
+    def _prepare_model_request(
+        self, *, spec: StructuredTaskSpec, checkpoint: StructuredTaskCheckpoint,
+        on_checkpoint: Callable[[StructuredTaskCheckpoint], None] | None,
+    ) -> None:
+        pass
+
+    def _model_request_messages(
+        self, *, spec: StructuredTaskSpec, checkpoint: StructuredTaskCheckpoint,
+    ) -> list[LLMMessage]:
+        return checkpoint.messages
+
+    def _revise_final_draft(
+        self, *, spec: StructuredTaskSpec, checkpoint: StructuredTaskCheckpoint, draft: str,
+        on_checkpoint: Callable[[StructuredTaskCheckpoint], None] | None,
+    ) -> bool:
+        return False
+
+    def _requires_final_review(self) -> bool:
+        return False
 
     def _continue_tools(
         self,
@@ -1071,8 +1122,25 @@ class StructuredTaskRunner:
                 tool_calls=list(llm_response.tool_calls),
             )
         )
-        checkpoint.phase = "result"
         checkpoint.result_kind = checkpoint.finalization_kind
+        checkpoint.phase = "final_review" if self._requires_final_review() else "result"
+        self._emit_checkpoint(checkpoint, on_checkpoint)
+        return None
+
+    def _continue_final_review(
+        self, *, spec: StructuredTaskSpec, checkpoint: StructuredTaskCheckpoint,
+        on_checkpoint: Callable[[StructuredTaskCheckpoint], None] | None,
+    ) -> StructuredTaskResult | None:
+        if not checkpoint.messages or checkpoint.messages[-1].role != "assistant":
+            raise StructuredTaskRecoveryError(
+                kind="invalid_checkpoint", message="Final review has no captured assistant response.",
+            )
+        if self._revise_final_draft(
+            spec=spec, checkpoint=checkpoint, draft=checkpoint.messages[-1].content,
+            on_checkpoint=on_checkpoint,
+        ):
+            return None
+        checkpoint.phase = "result"
         self._emit_checkpoint(checkpoint, on_checkpoint)
         return None
 
@@ -1314,6 +1382,7 @@ class StructuredTaskRunner:
         final_output: bool,
     ) -> LLMCallOptions:
         return LLMCallOptions(
+            reasoning_effort=spec.reasoning_effort,
             response_format=_response_format_for_spec(spec, final_output=final_output),
             response_format_fallback=None,
             max_output_tokens=_clean_optional_positive_int(self.settings.llm_max_output_tokens)
@@ -1328,6 +1397,7 @@ class StructuredTaskRunner:
 
     def _structured_finalization_options(self, *, spec: StructuredTaskSpec) -> LLMCallOptions:
         return LLMCallOptions(
+            reasoning_effort=spec.reasoning_effort,
             context_finalization=True,
             response_format=_response_format_for_spec(spec, final_output=True),
             response_format_fallback=None,
@@ -1803,7 +1873,7 @@ class StructuredTaskRunner:
 
 
 StructuredTaskKernelBackend = Literal["native", "langgraph"]
-StructuredTaskKernelRoute = Literal["model_request", "tools", "finalization", "result", "end"]
+StructuredTaskKernelRoute = Literal["model_request", "tools", "finalization", "final_review", "result", "end"]
 
 
 class StructuredTaskGraphState(TypedDict):
@@ -1845,6 +1915,14 @@ class StructuredTaskOperations(Protocol):
     ) -> StructuredTaskResult | None: ...
 
     def _continue_finalization(
+        self,
+        *,
+        spec: StructuredTaskSpec,
+        checkpoint: StructuredTaskCheckpoint,
+        on_checkpoint: Callable[[StructuredTaskCheckpoint], None] | None,
+    ) -> StructuredTaskResult | None: ...
+
+    def _continue_final_review(
         self,
         *,
         spec: StructuredTaskSpec,
@@ -1920,6 +1998,13 @@ class StructuredTaskNodes:
         )
         return {"checkpoint": checkpoint, "result": result}
 
+    def final_review(self, state: StructuredTaskGraphState) -> StructuredTaskGraphUpdate:
+        checkpoint = state["checkpoint"]
+        result = self.operations._continue_final_review(
+            spec=state["spec"], checkpoint=checkpoint, on_checkpoint=state["on_checkpoint"],
+        )
+        return {"checkpoint": checkpoint, "result": result}
+
     def result(self, state: StructuredTaskGraphState) -> StructuredTaskGraphUpdate:
         return {
             "result": self.operations._continue_persisted_result(
@@ -1967,11 +2052,13 @@ class LangGraphStructuredTaskKernel:
         builder.add_node("model_request", nodes.model_request)
         builder.add_node("tools", nodes.tools)
         builder.add_node("finalization", nodes.finalization)
+        builder.add_node("final_review", nodes.final_review)
         builder.add_node("result", nodes.result)
         routes: dict[Hashable, str] = {
             "model_request": "model_request",
             "tools": "tools",
             "finalization": "finalization",
+            "final_review": "final_review",
             "result": "result",
             "end": END,
         }
@@ -1979,6 +2066,7 @@ class LangGraphStructuredTaskKernel:
         builder.add_conditional_edges("model_request", nodes.route, routes)
         builder.add_conditional_edges("tools", nodes.route, routes)
         builder.add_conditional_edges("finalization", nodes.route, routes)
+        builder.add_conditional_edges("final_review", nodes.route, routes)
         builder.add_edge("result", END)
         self.graph = builder.compile()
 

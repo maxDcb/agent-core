@@ -35,6 +35,7 @@ from agent_core.run_service import AgentRunService
 from agent_core.run_store import JsonFileRunStore, RunExecutionBusyError, RunStore
 from agent_core.settings import CoreSettings
 from agent_core.structured_tasks import StructuredTaskResult, StructuredTaskRunner, StructuredTaskSpec
+from agent_core.structured_investigation import StructuredInvestigationRunner
 from agent_core.tool_artifacts import (
     ArtifactChunk,
     ArtifactResultEnvelope,
@@ -83,6 +84,7 @@ __all__ = [
     "StructuredOutputValidationIssue",
     "StructuredTaskResult",
     "StructuredTaskRunner",
+    "StructuredInvestigationRunner",
     "StructuredTaskSpec",
     "ToolArtifactDescriptor",
     "ToolArtifactPolicy",

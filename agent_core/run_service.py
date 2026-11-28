@@ -20,6 +20,7 @@ from agent_core.run_models import (
 )
 from agent_core.run_store import RunStore
 from agent_core.settings import CoreSettings
+from agent_core.structured_investigation import StructuredInvestigationRunner
 from agent_core.structured_tasks import (
     StructuredTaskCheckpoint,
     StructuredTaskRecoveryError,
@@ -59,6 +60,16 @@ class AgentRunService:
             policy_engine=policy_engine,
             artifact_store=artifact_store,
         )
+        self.investigation_executor = StructuredInvestigationRunner(
+            settings=settings,
+            provider=provider,
+            tool_registry=tool_registry,
+            policy_engine=policy_engine,
+            artifact_store=self.executor.artifact_store,
+        )
+
+    def _executor_for(self, spec: StructuredTaskSpec) -> StructuredTaskRunner:
+        return self.investigation_executor if spec.investigation else self.executor
 
     def execute(
         self,
@@ -154,7 +165,7 @@ class AgentRunService:
                 raise ValueError("Continuation cannot change the source execution scope")
             source_checkpoint = self._continuation_checkpoint_from_state(source)
             execution_context = ExecutionContext.from_run_context(context=bound_context, settings=self.settings)
-            checkpoint = self.executor.continuation_checkpoint(
+            checkpoint = self._executor_for(spec).continuation_checkpoint(
                 spec=spec, context=execution_context, source=source_checkpoint, instruction=instruction,
             )
             state = AgentRunState(
@@ -414,15 +425,16 @@ class AgentRunService:
             self.run_store.save(state)
 
         execution_context = ExecutionContext.from_run_context(context=state.context, settings=self.settings)
+        executor = self._executor_for(spec)
         try:
             if resume_checkpoint is None:
-                task_result = self.executor.run(
+                task_result = executor.run(
                     spec=spec,
                     context=execution_context,
                     on_checkpoint=persist_checkpoint,
                 )
             else:
-                task_result = self.executor.resume(
+                task_result = executor.resume(
                     spec=spec,
                     context=execution_context,
                     checkpoint=resume_checkpoint,
