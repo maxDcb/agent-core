@@ -56,6 +56,21 @@ def test_journal_persists_scoped_sequences_under_concurrent_append(tmp_path):
     assert reopened.read(namespace_id="ns", run_id="other") == []
 
 
+def test_namespace_purge_is_scoped_idempotent_and_allows_fresh_run(tmp_path):
+    journal = SqliteExecutionJournal(tmp_path / "events.sqlite3")
+    for namespace_id, run_id in (("assessment-a", "run-1"), ("assessment-a", "run-2"), ("assessment-b", "run-1")):
+        journal.append(namespace_id=namespace_id, run_id=run_id, kind="run.started", payload={})
+
+    assert journal.purge_namespace(namespace_id="assessment-a") == 2
+    assert journal.purge_namespace(namespace_id="assessment-a") == 0
+    assert journal.read(namespace_id="assessment-a", run_id="run-1") == []
+    assert journal.read(namespace_id="assessment-a", run_id="run-2") == []
+    assert len(journal.read(namespace_id="assessment-b", run_id="run-1")) == 1
+    assert journal.append(namespace_id="assessment-a", run_id="run-1", kind="run.started", payload={}).sequence == 1
+    with pytest.raises(ValueError, match="namespace"):
+        journal.purge_namespace(namespace_id="")
+
+
 def test_replay_reconstructs_lifecycle_and_flags_unmatched_completion(tmp_path):
     journal = SqliteExecutionJournal(tmp_path / "events.sqlite3")
     assert record_execution_event("run.started", {}) is None

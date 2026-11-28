@@ -45,6 +45,8 @@ class ExecutionJournal(Protocol):
         correlation_id: str | None = None, newest_first: bool = False,
     ) -> list[ExecutionEvent]: ...
 
+    def purge_namespace(self, *, namespace_id: str) -> int: ...
+
 
 def _serialize_payload(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -141,6 +143,18 @@ class SqliteExecutionJournal:
                 [*params, limit],
             ).fetchall()
         return [self._event(row) for row in rows]
+
+    def purge_namespace(self, *, namespace_id: str) -> int:
+        """Remove one application's events as an explicit retention operation."""
+        if not namespace_id.strip():
+            raise ValueError("Event namespace must be nonempty")
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                "DELETE FROM execution_events_v1 WHERE namespace_id = ?",
+                (namespace_id,),
+            )
+            return cursor.rowcount
 
     def replay(self, *, namespace_id: str, run_id: str) -> Iterator[ExecutionEvent]:
         return iter_execution_events(self, namespace_id=namespace_id, run_id=run_id)

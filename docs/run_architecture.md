@@ -13,6 +13,9 @@ conversation is an optional adapter that groups turns in a thread.
 - `thread_id` is present only for conversational runs.
 
 The core never interprets `parent_id` or values in `correlation`.
+The execution journal exposes `purge_namespace(namespace_id=...)` for an
+application's explicit retention action. The runtime owns the journal schema
+and deletion transaction; the caller owns the decision to purge a namespace.
 
 ## Context contract
 
