@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 
+from agent_core.context_planner import LLMContextPolicy
 from agent_core.llm.base import LLMCompletionResult, LLMToolCall
 from agent_core.llm_budget import LLMBudget
 from agent_core.output_contracts import StructuredOutputContract
@@ -204,6 +205,58 @@ def test_structured_investigation_critiques_persisted_contract_output(tmp_path):
     assert resumed.ok
     assert resumed.output == result.output
     assert provider.finalizations == finalizations_before_resume
+
+
+def test_investigation_reader_tool_uses_schema_only_during_tool_free_finalization(tmp_path):
+    class ReaderContractProvider:
+        def __init__(self):
+            self.calls = []
+
+        def complete_with_tools(self, *, messages, tools, model, temperature, options=None):
+            purpose = (options.metadata or {}).get("llm_call_purpose", "") if options else ""
+            self.calls.append((purpose, [tool.name for tool in tools], options.response_format))
+            if purpose == "structured_investigation_plan":
+                return LLMCompletionResult(content='{"objective":"Answer","plan":["Use evidence"]}')
+            if purpose == "structured_investigation_final_critique":
+                return LLMCompletionResult(content='{"approved":true}')
+            if purpose == "structured_finalization":
+                return LLMCompletionResult(content='{"claim":"grounded"}')
+            return LLMCompletionResult(content="Ready to answer.")
+
+    provider = ReaderContractProvider()
+    spec = StructuredTaskSpec(
+        task_id="reader_investigation",
+        system_prompt="Use retained evidence.",
+        objective="Return a grounded claim.",
+        context="Source note. " * 1_000,
+        investigation=True,
+        llm_context_policy=LLMContextPolicy(
+            max_context_tokens=2_400, reserved_output_tokens=256, safety_margin_tokens=0,
+        ),
+        output_contract=StructuredOutputContract(
+            name="claim",
+            schema={
+                "type": "object",
+                "properties": {"claim": {"type": "string"}},
+                "required": ["claim"],
+                "additionalProperties": False,
+            },
+        ),
+    )
+
+    result = _service(tmp_path, provider).execute(
+        spec=spec, context=RunContext(namespace_id="ns"), run_id="reader-investigation",
+    )
+
+    assert result.ok
+    assert result.output == {"claim": "grounded"}
+    tool_loop = next(call for call in provider.calls if call[0] == "structured_tool_loop")
+    finalization = next(call for call in provider.calls if call[0] == "structured_finalization")
+    assert tool_loop[1] == ["agent_core_read_artifact"]
+    assert tool_loop[2] is None
+    assert finalization[1] == []
+    assert finalization[2]["type"] == "json_schema"
+    assert any(call[0] == "structured_investigation_final_critique" for call in provider.calls)
 
 
 def test_supervisory_calls_preserve_a_strict_execution_budget(tmp_path):

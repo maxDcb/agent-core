@@ -4,6 +4,7 @@ import json
 import tempfile
 from pathlib import Path
 
+from agent_core.context_planner import LLMContextPolicy
 from agent_core.llm.base import LLMCallOptions, LLMCompletionResult, LLMMessage, LLMToolCall
 from agent_core.policy_engine import PolicyEngine
 from agent_core.settings import CoreSettings
@@ -226,6 +227,100 @@ def test_structured_task_runner_uses_structured_output_contract_when_requested()
         assert "Provider-enforced structured output contract" in task_prompt
         assert "Analysis_Contract" in task_prompt
         assert "Use confidence between 0 and 1." in task_prompt
+
+
+def test_structured_task_reader_tool_delays_schema_format_until_tool_free_finalization(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider([
+        LLMCompletionResult(content="Ready to answer."),
+        LLMCompletionResult(content='{"answer":"grounded"}'),
+    ])
+    settings = _settings(tmp_path)
+    settings.llm_max_output_tokens = 256
+    runner = StructuredTaskRunner(
+        settings=settings,
+        provider=provider,
+        tool_registry=ToolRegistry(),
+        policy_engine=PolicyEngine(),
+    )
+    result = run_structured(
+        runner,
+        spec=StructuredTaskSpec(
+            task_id="reader_then_answer",
+            system_prompt="Use retained evidence.",
+            objective="Return the answer.",
+            context="Source note. " * 1_000,
+            llm_context_policy=LLMContextPolicy(
+                max_context_tokens=2_400, reserved_output_tokens=256, safety_margin_tokens=0,
+            ),
+            output_contract=StructuredOutputContract(
+                name="answer",
+                schema={
+                    "type": "object",
+                    "properties": {"answer": {"type": "string"}},
+                    "required": ["answer"],
+                    "additionalProperties": False,
+                },
+            ),
+        ),
+        namespace_id="session-1",
+    )
+
+    assert result.ok is True
+    assert result.output == {"answer": "grounded"}
+    assert result.metadata["contract_finalization"] is True
+    assert [len(tools) for tools in provider.tools_history] == [1, 0]
+    assert provider.tools_history[0][0].name == "agent_core_read_artifact"
+    assert provider.options_history[0].response_format is None
+    assert provider.options_history[1].response_format["type"] == "json_schema"
+    assert [call.purpose for call in result.llm_calls] == [
+        "structured_tool_loop", "structured_finalization",
+    ]
+
+
+def test_structured_task_keeps_json_schema_when_reader_is_no_longer_offered(tmp_path: Path) -> None:
+    provider = FakeProvider([LLMCompletionResult(content='{"answer":"grounded"}')])
+    settings = _settings(tmp_path)
+    settings.llm_max_output_tokens = 600
+    runner = StructuredTaskRunner(
+        settings=settings,
+        provider=provider,
+        tool_registry=ToolRegistry(),
+        policy_engine=PolicyEngine(),
+    )
+    contract = StructuredOutputContract(
+        name="answer",
+        schema={
+            "type": "object",
+            "properties": {"answer": {"type": "string"}},
+            "required": ["answer"],
+            "additionalProperties": False,
+        },
+        strict=True,
+    )
+
+    result = run_structured(
+        runner,
+        spec=StructuredTaskSpec(
+            task_id="schema_without_reader",
+            system_prompt="Use retained evidence.",
+            objective="Return the answer.",
+            context="Source note. " * 150,
+            llm_context_policy=LLMContextPolicy(
+                max_context_tokens=2_000, reserved_output_tokens=128, safety_margin_tokens=0,
+            ),
+            output_contract=contract,
+        ),
+        namespace_id="session-1",
+    )
+
+    assert result.ok is True
+    assert result.output == {"answer": "grounded"}
+    assert provider.tools_history == [[]]
+    assert provider.last_options is not None
+    assert provider.last_options.response_format == contract.response_format()
+    assert [call.purpose for call in result.llm_calls] == ["structured_direct"]
 
 
 def test_structured_task_runner_enforces_contract_only_on_final_no_tool_output() -> None:

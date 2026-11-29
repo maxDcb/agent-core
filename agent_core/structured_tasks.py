@@ -823,7 +823,7 @@ class StructuredTaskRunner:
             },
         )
         try:
-            llm_response = self._call_model_once(
+            llm_response, purpose = self._call_model_once(
                 spec=spec,
                 messages=self._model_request_messages(spec=spec, checkpoint=checkpoint),
                 registry=registry,
@@ -881,7 +881,7 @@ class StructuredTaskRunner:
         self._record_llm_call(
             checkpoint=checkpoint,
             completion=llm_response,
-            purpose="structured_direct" if not registry.list_tool_names() else "structured_tool_loop",
+            purpose=purpose,
         )
         checkpoint.messages.append(
             LLMMessage(
@@ -928,7 +928,7 @@ class StructuredTaskRunner:
                     checkpoint.phase = "model_request"
                     self._emit_checkpoint(checkpoint, on_checkpoint)
                     return None
-            if spec.output_contract is not None and registry.list_tool_names():
+            if spec.output_contract is not None and purpose == "structured_tool_loop":
                 checkpoint.phase = "finalization"
                 checkpoint.finalization_kind = "contract"
                 checkpoint.finalization_reason = "Investigation is complete."
@@ -1660,9 +1660,15 @@ class StructuredTaskRunner:
         registry: ToolRegistry,
         final_output: bool = False,
         on_budget_reserved: Callable[[], None] | None = None,
-    ) -> LLMCompletionResult:
+    ) -> tuple[LLMCompletionResult, str]:
         options = self._structured_model_options(spec=spec, final_output=final_output)
         tool_specs = self._structured_tool_specs(registry=registry, messages=messages, options=options)
+        if final_output and tool_specs:
+            loop_options = self._structured_model_options(spec=spec, final_output=False)
+            tool_specs = self._structured_tool_specs(registry=registry, messages=messages, options=loop_options)
+            if tool_specs:
+                options = loop_options
+        purpose = "structured_tool_loop" if tool_specs else "structured_direct"
         kwargs: dict[str, Any] = {
             "messages": messages,
             "tools": tool_specs,
@@ -1676,7 +1682,7 @@ class StructuredTaskRunner:
                 extra={
                     "task_id": spec.task_id,
                     "model": kwargs["model"],
-                    "final_output": final_output,
+                    "final_output": purpose == "structured_direct",
                     "tool_count": len(tool_specs),
                     "response_format_type": _response_format_type(
                         effective_options.response_format if effective_options is not None else None
@@ -1696,16 +1702,17 @@ class StructuredTaskRunner:
                 effective_kwargs["options"] = effective_options
             return self.provider.complete_with_tools(**effective_kwargs)
 
-        return run_budgeted_llm_call(
+        completion = run_budgeted_llm_call(
             messages=messages,
             tools=tool_specs,
-            purpose="structured_direct" if final_output else "structured_tool_loop",
+            purpose=purpose,
             options=options,
             invoke=invoke,
             on_reserved=on_budget_reserved,
             provider=self.provider,
             model=spec.model or self.settings.model,
         )
+        return completion, purpose
 
     def _call_model_for_final_output(
         self,
