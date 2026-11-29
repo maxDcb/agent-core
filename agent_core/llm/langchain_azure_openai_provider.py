@@ -192,6 +192,11 @@ class LangChainAzureOpenAIProvider:
         options: LLMCallOptions | None,
     ) -> tuple[AIMessage, int, dict[str, Any]]:
         self._validate_configuration()
+        if options is not None and options.thinking_mode is not None:
+            raise LLMProviderError(
+                kind="configuration_error",
+                user_message="Azure thinking mode options require the native model backend.",
+            )
         request: dict[str, Any] = {
             "model": model,
             "messages": [self._to_langchain_message(message) for message in messages],

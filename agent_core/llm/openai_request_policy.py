@@ -25,6 +25,9 @@ class OpenAIModelCapabilities:
     supported_reasoning_efforts: frozenset[str] = field(default_factory=frozenset)
     token_limit_parameter: TokenLimitParameter = "max_tokens"
     supports_parallel_tool_calls: bool = True
+    profile_id: str | None = None
+    thinking_enable_effort: str | None = None
+    required_request_parameters: frozenset[str] = field(default_factory=frozenset)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +99,9 @@ def describe_openai_chat_capabilities(
         per_request_timeout="supported" if controlled_transport else "unknown",
         physical_request_admission="supported" if controlled_transport else "unknown",
         constraints=("Chat Completions request features vary by model and deployment.",),
+        model_profile=known.profile_id,
+        thinking_mode="supported" if known.thinking_enable_effort is not None else "unsupported" if known.known else "unknown",
+        supported_reasoning_efforts=tuple(sorted(known.supported_reasoning_efforts)) if reasoning_effort == "supported" else (),
     )
 
 
@@ -110,7 +116,7 @@ class OpenAIChatRequestNormalizer:
         changes: list[str] = []
 
         self._apply_static_capabilities(normalized, capabilities, changes)
-        self._apply_runtime_rejections(normalized, model, changes)
+        self._apply_runtime_rejections(normalized, model, capabilities, changes)
 
         return OpenAIRequestNormalization(request=normalized, changes=tuple(changes))
 
@@ -141,9 +147,11 @@ class OpenAIChatRequestNormalizer:
             request.pop("parallel_tool_calls", None)
             changes.append(f"omitted parallel_tool_calls for {capabilities.family}")
 
-    def _apply_runtime_rejections(self, request: dict[str, Any], model: str, changes: list[str]) -> None:
+    def _apply_runtime_rejections(
+        self, request: dict[str, Any], model: str, capabilities: OpenAIModelCapabilities, changes: list[str],
+    ) -> None:
         for parameter in sorted(self.resolver.unsupported_parameters_for(model)):
-            if parameter not in request:
+            if parameter not in request or parameter in capabilities.required_request_parameters:
                 continue
 
             if parameter == "max_tokens":

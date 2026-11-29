@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 from openai import (
     APIConnectionError,
@@ -10,10 +11,12 @@ from openai import (
     AuthenticationError,
     AzureOpenAI,
     BadRequestError,
+    OpenAI,
     OpenAIError,
     RateLimitError,
 )
 
+from agent_core.llm.azure_openai_profiles import AZURE_DEEPSEEK_V4_PRO, AZURE_OPENAI_MODEL_PROFILES
 from agent_core.llm.base import (
     LLMCallOptions,
     LLMCompletionResult,
@@ -52,9 +55,9 @@ class AzureOpenAIProvider:
     Azure OpenAI provider using the OpenAI Python SDK.
 
     Expected environment/config values:
-    - azure_endpoint: e.g. https://my-resource.openai.azure.com/
+    - azure_endpoint: a versioned Azure resource URL or a full /openai/v1 base URL
     - api_key: Azure OpenAI key
-    - api_version: preferably configurable, default can be "v1" if your environment supports it
+    - api_version: the API version for versioned resource URLs
     """
 
     def __init__(
@@ -70,10 +73,11 @@ class AzureOpenAIProvider:
         self.api_key_configured = bool(api_key)
         self.api_version = api_version or "v1"
         self.azure_endpoint = azure_endpoint
+        self._uses_v1_endpoint = urlsplit(azure_endpoint or "").path.rstrip("/").endswith("/openai/v1")
         self.api_key = api_key
         self.timeout_seconds = max(1.0, float(timeout_seconds))
-        self.client: AzureOpenAI | None = None
-        self.capability_resolver = capability_resolver or OpenAIModelCapabilityResolver()
+        self.client: OpenAI | None = None
+        self.capability_resolver = capability_resolver or OpenAIModelCapabilityResolver(AZURE_OPENAI_MODEL_PROFILES)
         self.request_normalizer = OpenAIChatRequestNormalizer(self.capability_resolver)
 
         logger.debug(
@@ -225,6 +229,30 @@ class AzureOpenAIProvider:
                 detail="Missing AZURE_OPENAI_API_KEY for AzureOpenAIProvider",
             )
 
+        capabilities = self.capability_resolver.resolve(model)
+        thinking_mode = options.thinking_mode if options is not None else None
+        reasoning_effort = options.reasoning_effort if options is not None else None
+        if capabilities.profile_id == AZURE_DEEPSEEK_V4_PRO.profile_id and not self._uses_v1_endpoint:
+            raise LLMProviderError(
+                kind="configuration_error",
+                user_message="DeepSeek V4 Pro requires an Azure Foundry /openai/v1 endpoint.",
+            )
+        if thinking_mode is not None and (
+            capabilities.thinking_enable_effort is None or thinking_mode != "enabled"
+        ):
+            raise LLMProviderError(
+                kind="configuration_error",
+                user_message="This Azure model profile does not support the requested thinking mode.",
+            )
+        if (
+            reasoning_effort is not None and capabilities.profile_id is not None
+            and reasoning_effort not in capabilities.supported_reasoning_efforts
+        ):
+            raise LLMProviderError(
+                kind="configuration_error",
+                user_message="The requested reasoning effort is incompatible with this Azure model profile or thinking mode.",
+            )
+
         logger.info(
             "Sending Azure OpenAI chat completion request",
             extra={
@@ -252,11 +280,15 @@ class AzureOpenAIProvider:
                     request["response_format"] = options.response_format
                 if options.max_output_tokens is not None:
                     request["max_tokens"] = options.max_output_tokens
-                if options.reasoning_effort:
-                    request["reasoning_effort"] = options.reasoning_effort
+                if reasoning_effort:
+                    request["reasoning_effort"] = reasoning_effort
             audit = audit_request_parameters(request, options)
+            if thinking_mode == "enabled":
+                # Foundry exposes DeepSeek thinking through the effort field and rejects the native toggle.
+                request["reasoning_effort"] = reasoning_effort or capabilities.thinking_enable_effort
+                audit.adaptations = ("mapped thinking=enabled to Azure reasoning_effort",)
             normalization = self.request_normalizer.normalize(request)
-            audit.adaptations = normalization.changes
+            audit.adaptations += normalization.changes
             request = normalization.request
             for change in normalization.changes:
                 logger.debug("Adjusted Azure OpenAI chat completion request", extra={"model": model, "change": change})
@@ -338,19 +370,30 @@ class AzureOpenAIProvider:
                 user_message="Azure OpenAI returned an unusable response.",
                 detail="Response contained no choices",
             )
-        return response, provider_attempts, audit.to_dict(reported_model=getattr(response, "model", None))
+        request_parameters = audit.to_dict(reported_model=getattr(response, "model", None))
+        if capabilities.profile_id is not None:
+            request_parameters["model_profile"] = capabilities.profile_id
+        return response, provider_attempts, request_parameters
 
-    def _get_client(self) -> AzureOpenAI:
+    def _get_client(self) -> OpenAI:
         if self.client is None:
             assert self.azure_endpoint is not None
             assert self.api_key is not None
-            self.client = AzureOpenAI(
-                azure_endpoint=self.azure_endpoint,
-                api_key=self.api_key,
-                api_version=self.api_version,
-                timeout=self.timeout_seconds,
-                max_retries=0,
-            )
+            if self._uses_v1_endpoint:
+                self.client = OpenAI(
+                    base_url=self.azure_endpoint,
+                    api_key=self.api_key,
+                    timeout=self.timeout_seconds,
+                    max_retries=0,
+                )
+            else:
+                self.client = AzureOpenAI(
+                    azure_endpoint=self.azure_endpoint,
+                    api_key=self.api_key,
+                    api_version=self.api_version,
+                    timeout=self.timeout_seconds,
+                    max_retries=0,
+                )
         return self.client
 
     def _to_openai_message(self, message: LLMMessage) -> dict[str, Any]:

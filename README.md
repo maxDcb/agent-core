@@ -118,6 +118,30 @@ Or run a small REPL:
 .venv/bin/python examples/quickstart.py --interactive
 ```
 
+### Native Azure model profiles
+
+The native Azure adapter selects a model profile from the deployment name.
+The profiles describe the accepted reasoning efforts and use
+`max_completion_tokens` for a budget that includes reasoning and visible output.
+
+| Deployment | Reasoning options | Endpoint |
+| --- | --- | --- |
+| `gpt-5.5` | `reasoning_effort` accepts `none`, `low`, `medium`, `high`, and `xhigh`. | Azure resource URL or `/openai/v1` base URL. |
+| `DeepSeek-V4-Pro` | `reasoning_effort` accepts `low` and `high`. `thinking_mode="enabled"` uses the requested effort or defaults to `high`. | Full Azure Foundry `/openai/v1` base URL. |
+
+Set the base URL in `AZURE_OPENAI_ENDPOINT`. A versioned resource URL uses
+`AZURE_OPENAI_API_VERSION`. A full `/openai/v1` base URL selects the v1 client.
+Deployments with custom names can bind a profile through the native adapter’s
+`OpenAIModelCapabilityResolver` overrides.
+
+On the tested Azure Foundry endpoint, the DeepSeek `thinking` JSON field is
+rejected. The native adapter translates `LLMCallOptions(thinking_mode="enabled")`
+into Azure's `reasoning_effort` field. This profile supports enabling thinking.
+An explicit disable request fails configuration validation. Request telemetry
+records the option requested by the caller, the fields sent to Azure and the
+model reported by Azure. If Azure rejects a required reasoning option, the
+adapter surfaces the error. The reported usage records observed reasoning tokens.
+
 ### Optional LangChain model backend for Azure OpenAI
 
 Azure OpenAI can use LangChain for model invocation while the agent loop,

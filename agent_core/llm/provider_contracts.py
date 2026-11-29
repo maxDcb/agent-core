@@ -38,6 +38,9 @@ class ProviderCapabilities:
     per_request_timeout: CapabilityStatus = "unknown"
     physical_request_admission: CapabilityStatus = "unknown"
     constraints: tuple[str, ...] = ()
+    model_profile: str | None = None
+    thinking_mode: CapabilityStatus = "unknown"
+    supported_reasoning_efforts: tuple[str, ...] = ()
 
 
 @runtime_checkable

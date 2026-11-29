@@ -398,6 +398,7 @@ class LLMCallOptions:
     metadata: dict[str, Any] = field(default_factory=dict)
     continuation: ProviderContinuation | None = field(default=None, repr=False)
     reasoning_token_budget: int | None = None
+    thinking_mode: Literal["enabled", "disabled"] | None = None
 
 
 def audit_request_parameters(
@@ -411,6 +412,8 @@ def audit_request_parameters(
                 requested[name] = value
         if options.response_format is not None and isinstance(options.response_format.get("type"), str):
             requested["response_format"] = options.response_format["type"]
+        if options.thinking_mode in ("enabled", "disabled"):
+            requested["thinking"] = options.thinking_mode
     return RequestParameterAudit(requested=requested)
 
 

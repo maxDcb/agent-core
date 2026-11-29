@@ -118,6 +118,10 @@ def invoke_openai_request_with_adaptive_retry(
     """
     fallback_request = dict(request)
     retried_without: set[str] = set()
+    required_parameters = (
+        capability_resolver.resolve(str(request.get("model", ""))).required_request_parameters
+        if capability_resolver is not None else frozenset()
+    )
     policy = rate_limit_policy or OpenAIRateLimitRetryPolicy.from_env()
     attempt = 1
 
@@ -157,7 +161,7 @@ def invoke_openai_request_with_adaptive_retry(
             )
         except BadRequestError as exc:
             retry_action = select_bad_request_retry_action(exc, fallback_request)
-            if retry_action is None or retry_action.parameter in retried_without:
+            if retry_action is None or retry_action.parameter in retried_without or retry_action.parameter in required_parameters:
                 raise
 
             if retry_action.parameter == "response_format":
