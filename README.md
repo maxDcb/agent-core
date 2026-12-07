@@ -7,7 +7,7 @@ their own prompts, tools, policy rules, storage and domain memory. It is meant
 to be the generic runtime under an agent application, not a domain-specific
 agent package.
 
-Version `0.6.0` is an alpha release. The runtime is usable and tested, but the
+Version `0.7.0` is an alpha release. The runtime is usable and tested, but the
 public API may still evolve before `1.0.0`.
 
 See the [model-led runtime and migration guide](docs/model-led-runtime-refactoring.md)
@@ -78,7 +78,7 @@ supervision yields capacity to execution and finalization.
 From a tagged Git repository:
 
 ```bash
-python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.6.0"
+python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.7.0"
 ```
 
 For local development:

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.7.0
+
+- Added checkpointed structured investigation with optional planning, progress
+  supervision, and bounded candidate repair under the shared execution budget.
+- Shared tool argument validation, policy enforcement, deadline admission, and
+  execution accounting across conversation and structured runs.
+- Separated lifecycle status from task outcome and bound verified success to an
+  independent acceptance verdict for the exact submitted candidate.
+- Added namespace-scoped execution journals, evidence retrieval, replay tapes,
+  and a public journal namespace purge API.
+- Preserved canonical objectives during context projection and strengthened
+  namespace isolation, stale-write detection, and pending execution recovery.
+- Normalized provider capabilities, stop reasons, physical request accounting,
+  and structured JSON contracts, with native Azure DeepSeek and GPT-5.5 profiles.
+- Added paired benchmark tooling, deterministic regression coverage, and a
+  migration guide in `docs/model-led-runtime-refactoring.md`.
+
 ## 0.6.0
 
 - Unified provider-facing context admission for conversation, investigation,
