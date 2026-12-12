@@ -24,6 +24,7 @@ See [benchmark readiness](docs/benchmark_readiness.md) for the offline evaluatio
 - Optional structured investigation runner with a checkpointed plan, after-tool revisions, and final draft critique
 - Tool registry and small tool protocol
 - Persisted, idempotent autonomous run lifecycle
+- Scoped facts, corrections and bounded memory for structured task continuations
 - Optional conversation threads and memory lifecycle helpers
 - Policy guardrail entry points for tool execution
 - Domain hooks for application-specific prompt and memory extensions
@@ -433,6 +434,38 @@ The same pending result can be read after process restart. Repeating
 executing the tool again. A tool interrupted before it returned `pending`
 still uses the existing ambiguous-effect recovery path.
 
+### Memory for autonomous tasks
+
+Each structured task has its own checkpointed memory, including tasks without
+a thread. Only `continue_run()` inherits memory. A new `execute()` starts
+independently even under the same parent. The ordinary and investigation
+runners use the same `MemoryUpdate` type as conversations.
+
+```python
+from dataclasses import replace
+from agent_core import MemoryUpdate, RunContext, StructuredTaskSpec
+
+context = RunContext(namespace_id="workshop", application_context={"environment_revision": "v1"})
+spec = StructuredTaskSpec(
+    task_id="seating", system_prompt="Use the supplied constraints.",
+    objective="Calculate the number of tables.",
+    memory_updates=(MemoryUpdate("participants", "24"), MemoryUpdate("seats_per_table", "6", kind="constraint")),
+)
+first = service.execute(spec=spec, context=context)
+revised = service.continue_run(
+    source_run_id=first.run_id, instruction="Recalculate after the attendance correction.",
+    spec=replace(spec, memory_updates=(MemoryUpdate("participants", "32", action="correct"),)),
+    context=context,
+)
+```
+
+The default `memory_action="local"` adds no model call. Set it to `"auto"`
+to follow `CoreSettings.memory_synthesis` or `"synthesize"` to request a
+bounded handoff. Rejected and incomplete candidates stay out of subsequent
+prompts. Only independent validation can publish verified facts through
+`AcceptanceResult.memory_updates`. See [task memory](docs/memory_and_artifacts.md#autonomous-task-memory)
+for replay limits, deferred work and recovery.
+
 ## Verify a task and group independent reads
 
 Use `result.verified` as the success criterion for automated consumers. A valid
@@ -626,7 +659,7 @@ namespace-scoped, never accept a filesystem path, have their own call/byte
 limits, and do not consume the application tool-call budget. Continue a
 `preview` from its `next_offset`; subsequent `artifact_chunk` responses provide
 another `next_offset` and an `eof` flag. Pending conversation state schema
-version 2 and structured checkpoint schema version 6 persist `artifact_result`
+version 2 and structured checkpoint schema versions 6–8 persist `artifact_result`
 references and artifact usage rather than copying the full result.
 
 Artifact storage is always enabled. `JsonFileArtifactStore` stores plaintext
@@ -713,6 +746,7 @@ from agent_core import (
     LLMContextPlan,
     LLMContextPolicy,
     LLMContextUsage,
+    MemoryUpdate,
     RunContext,
     RunOptions,
     RunStore,

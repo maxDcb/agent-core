@@ -47,6 +47,7 @@ def test_run_engine_public_api_is_small_and_explicit() -> None:
         "LLMContextPlan",
         "LLMContextPolicy",
         "LLMContextUsage",
+        "MemoryUpdate",
         "RunContext",
         "RunCheckpoint",
         "RunExecutionBusyError",

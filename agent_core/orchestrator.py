@@ -71,7 +71,7 @@ from agent_core.memory.derivation import (
     derive_tool_exchange_memory,
 )
 from agent_core.memory.facts import local_memory_reason, memory_answer, same_context, turn_metadata, usable_outcome
-from agent_core.memory.journal import build_fallback_turn_memory
+from agent_core.memory.journal import TurnMemory, build_fallback_turn_memory
 from agent_core.memory.thread_state import (
     ThreadState,
     create_conversation_turn_block,
@@ -158,17 +158,9 @@ class AgentOrchestrator:
             settings=settings,
             provider=self.memory_provider,
         )
-        self.memory_committer = TurnMemoryCommitter(
-            synthesizer=self.structured_synthesizer,
-            instructions=settings.turn_memory_synthesis_prompt,
-            max_input_chars=settings.memory_max_turn_input_chars,
-            max_output_tokens=settings.memory_max_output_tokens,
-            reasoning_effort=settings.memory_reasoning_effort,
-            max_handoff_chars=settings.memory_max_handoff_chars,
-            max_turn_summary_chars=settings.memory_max_turn_summary_chars,
-        )
+        self.memory_committer = TurnMemoryCommitter.from_settings(settings, self.structured_synthesizer)
         self._deferred = (
-            DeferredMemory(self.session_manager, self.memory_committer, self.journal) if settings.memory_async else None
+            DeferredMemory(self.memory_committer, self.journal) if settings.memory_async else None
         )
         self._direct_turn_nodes, self._direct_turn_kernel = build_direct_turn_kernel(
             backend=settings.agent_kernel_backend,
@@ -490,8 +482,16 @@ class AgentOrchestrator:
         self._run_post_turn_hooks(turn_index=turn_index)
         if job_id and request and self._deferred:
             try:
+                namespace = self._active_run_context().namespace_id
+                revision = self.session_manager.state.get("meta", {}).get("revision")
+
+                def publish(memory: TurnMemory) -> bool:
+                    with self.session_manager.session_scope(memory.thread_id, namespace_id=namespace):
+                        check_provider_deadline()
+                        return self.session_manager.refine_turn_memory(memory, revision=revision)
+
                 queued = self._deferred.submit(
-                    request=request, job_id=job_id, namespace=self._active_run_context().namespace_id,
+                    request=request, job_id=job_id, namespace=namespace, publish=publish,
                     timeout=self.settings.memory_timeout_seconds,
                 )
                 if queued:

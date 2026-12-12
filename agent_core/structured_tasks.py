@@ -3,11 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Hashable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from inspect import Parameter, signature
 from math import isfinite
 from time import monotonic, time
 from typing import Any, Literal, Protocol, TypedDict, cast
+from uuid import uuid4
 
 from agent_core.acceptance import AcceptancePolicy, evaluate_candidate, repair_feedback, verified_candidate
 from agent_core.agent_graph.state import normalize_agent_kernel_backend
@@ -48,12 +49,16 @@ from agent_core.llm_budget import (
     LLMBudgetController,
     LLMBudgetUsage,
     active_llm_budget_controller,
+    check_provider_deadline,
     llm_budget_scope,
     model_continuation_scope,
     provider_deadline_scope,
     run_budgeted_llm_call,
 )
 from agent_core.logging_utils import get_logger, safe_preview
+from agent_core.memory.committer import TurnMemoryCommitter, TurnMemorySynthesisInput
+from agent_core.memory.facts import MemoryUpdate, normalize_updates
+from agent_core.memory.task import TaskMemory, binding
 from agent_core.output_contracts import (
     StructuredOutputContract,
     StructuredOutputValidationError,
@@ -62,6 +67,7 @@ from agent_core.output_contracts import (
 from agent_core.policy_engine import PolicyEngine
 from agent_core.run_context import RunContext
 from agent_core.settings import CoreSettings
+from agent_core.structured_synthesizer import StructuredSynthesizer
 from agent_core.tool_artifacts import (
     ArtifactStore,
     JsonFileArtifactStore,
@@ -254,8 +260,13 @@ class StructuredTaskSpec:
     investigation_plan: bool = True
     investigation_review: bool = True
     initial_reads: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    memory_updates: tuple[MemoryUpdate, ...] = ()
+    memory_action: Literal["auto", "local", "synthesize"] = "local"
 
     def __post_init__(self) -> None:
+        self.memory_updates = normalize_updates(self.memory_updates)
+        if self.memory_action not in ("auto", "local", "synthesize"):
+            raise ValueError("Invalid memory_action")
         self.task_id = _clean_string(self.task_id, default="structured_task")
         self.system_prompt = _clean_string(self.system_prompt)
         self.objective = _clean_string(self.objective)
@@ -345,6 +356,10 @@ class StructuredTaskSpec:
             payload["deadline_seconds"] = self.deadline_seconds
         if self.initial_reads:
             payload["initial_reads"] = self.initial_reads
+        if self.memory_updates:
+            payload["memory_updates"] = [asdict(item) for item in self.memory_updates]
+        if self.memory_action != "local":
+            payload["memory_action"] = self.memory_action
         if self.max_schema_repairs != 1:
             payload["max_schema_repairs"] = self.max_schema_repairs
         if self.investigation_reflection != "on_stagnation":
@@ -384,6 +399,7 @@ class StructuredTaskResult:
     pending: bool = False
     pending_id: str | None = None
     pending_tool_name: str | None = None
+    _deferred_memory: TurnMemorySynthesisInput | None = field(default=None, repr=False)
 
     @property
     def verified(self) -> bool:
@@ -488,10 +504,12 @@ class StructuredTaskCheckpoint:
     deadline_timestamp: float | None = None
     candidate_record: dict[str, Any] | None = None
     last_rejected: dict[str, Any] | None = None
+    task_memory: TaskMemory | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "schema_version": 7,
+            "schema_version": 8 if self.task_memory is not None else 7,
+            **({"task_memory": asdict(self.task_memory)} if self.task_memory is not None else {}),
             "spec_fingerprint": self.spec_fingerprint,
             "phase": self.phase,
             "messages": [message_to_persistence_dict(message) for message in self.messages],
@@ -523,7 +541,7 @@ class StructuredTaskCheckpoint:
 
     @classmethod
     def from_dict(cls, payload: object) -> StructuredTaskCheckpoint | None:
-        if not isinstance(payload, dict) or payload.get("schema_version") not in {6, 7}:
+        if not isinstance(payload, dict) or payload.get("schema_version") not in {6, 7, 8}:
             return None
         spec_fingerprint = payload.get("spec_fingerprint")
         phase = payload.get("phase")
@@ -557,7 +575,8 @@ class StructuredTaskCheckpoint:
         )
         try:
             tool_artifact_policy = ToolArtifactPolicy.from_any(payload.get("tool_artifact_policy"))
-        except ValueError:
+            memory = TaskMemory.from_dict(payload["task_memory"]) if payload["schema_version"] == 8 else None
+        except (ValueError, KeyError, TypeError):
             return None
         return cls(
             spec_fingerprint=spec_fingerprint,
@@ -595,6 +614,7 @@ class StructuredTaskCheckpoint:
             ),
             candidate_record=payload.get("candidate_record") if isinstance(payload.get("candidate_record"), dict) else None,
             last_rejected=payload.get("last_rejected") if isinstance(payload.get("last_rejected"), dict) else None,
+            task_memory=memory,
         )
 
 
@@ -617,11 +637,16 @@ class StructuredTaskRunner:
         policy_engine: PolicyEngine,
         artifact_store: ArtifactStore | None = None,
         acceptance: AcceptancePolicy | None = None,
+        memory_provider: BaseLLMProvider | None = None,
     ) -> None:
         self.settings = settings
         self.provider = provider
         self.tool_registry = tool_registry
         self.acceptance = acceptance
+        self.memory_committer = TurnMemoryCommitter.from_settings(
+            settings, StructuredSynthesizer(settings=settings, provider=memory_provider or provider),
+        )
+        self._defer_memory = False  # Only the run service can atomically refine a durable checkpoint.
         if tool_registry.get_tool(EVIDENCE_TOOL_NAME) is not None:
             raise ValueError(f"Tool name is reserved by agent-core: {EVIDENCE_TOOL_NAME}")
         self.policy_engine = policy_engine
@@ -635,8 +660,9 @@ class StructuredTaskRunner:
         """Seed a real tool batch, preserving per-call mediation, evidence, and recovery."""
         if not spec.initial_reads:
             return
+        generation = checkpoint.task_memory.turn_index if checkpoint.task_memory else len(checkpoint.messages)
         calls = [
-            LLMToolCall(f"initial-{len(checkpoint.messages)}-{index}", name, json.dumps(args, sort_keys=True, allow_nan=False))
+            LLMToolCall(f"initial-{generation}-{index}", name, json.dumps(args, sort_keys=True, allow_nan=False))
             for index, (name, args) in enumerate(spec.initial_reads)
         ]
         checkpoint.messages.append(LLMMessage(
@@ -657,10 +683,12 @@ class StructuredTaskRunner:
         budget = spec.llm_budget or self.settings.llm_budget
         context_policy = spec.llm_context_policy or self.settings.llm_context_policy
         artifact_policy = spec.tool_artifact_policy or self.settings.tool_artifact_policy
+        memory = TaskMemory.start(spec, context, self.acceptance.fingerprint() if self.acceptance else None)
         checkpoint = StructuredTaskCheckpoint(
             spec_fingerprint=spec.fingerprint(),
             phase="model_request",
-            messages=self._build_messages(spec=spec, context=context),
+            messages=self._build_messages(spec=spec, context=context, memory=memory),
+            task_memory=memory,
             iterations=1,
             llm_budget=budget,
             llm_context_policy=context_policy,
@@ -697,36 +725,32 @@ class StructuredTaskRunner:
         source: StructuredTaskCheckpoint,
         instruction: str,
     ) -> StructuredTaskCheckpoint:
-        """Start a new task from a completed transcript without inheriting execution counters."""
+        """Inherit only scoped records, a bounded handoff and usable source observations."""
         if (
-            source.phase != "result"
+            (source.phase != "result" and not (source.task_memory and source.task_memory.validation))
             or source.pending_tool_calls
-            or len(source.messages) < 5
+            or len(source.messages) < 4
             or [message.role for message in source.messages[:4]] != ["system", "system", "system", "user"]
-            or source.messages[-1].role != "assistant"
         ):
             raise ValueError("Source run has no complete structured transcript to continue")
-        historical_messages = [
-            LLMMessage.from_history_dict(message_to_persistence_dict(message))
-            for message in source.messages[3:]
-            if message.role != "system"
-        ]
-        for message in historical_messages:
-            if message.semantic_role == "objective":
-                message.semantic_role = None
-                message.metadata.pop("semantic_role", None)
+        memory = TaskMemory.start(
+            spec, context, self.acceptance.fingerprint() if self.acceptance else None,
+            source=source.task_memory, instruction=instruction,
+        )
+        historical_messages = memory.history(source, self.settings)
         continuation_request = context_payload_message(
-            role="user", payload={"task": spec.to_payload(), "new_instruction": instruction},
-            protected_fields=("new_instruction",), semantic_role="runtime_guidance",
+            role="user", payload={"objective": spec.objective, "new_instruction": instruction},
+            protected_fields=("new_instruction",), semantic_role="execution_constraints",
         )
         checkpoint = StructuredTaskCheckpoint(
             spec_fingerprint=spec.fingerprint(),
             phase="model_request",
             messages=[
-                *self._build_messages(spec=spec, context=context),
+                *self._build_messages(spec=spec, context=context, memory=memory, history=historical_messages),
                 *historical_messages,
                 continuation_request,
             ],
+            task_memory=memory,
             iterations=1,
             llm_budget=spec.llm_budget or self.settings.llm_budget,
             llm_context_policy=spec.llm_context_policy or self.settings.llm_context_policy,
@@ -751,8 +775,13 @@ class StructuredTaskRunner:
                 message="The structured task specification does not match the persisted run checkpoint.",
             )
         self._validate_checkpoint_shape(checkpoint)
+        current = binding(context, self.acceptance.fingerprint() if self.acceptance else None)
+        if checkpoint.task_memory is not None and checkpoint.task_memory.binding != current:
+            raise StructuredTaskRecoveryError(
+                kind="memory_scope_mismatch", message="Task memory belongs to a different execution context or policy.",
+            )
         if not any(message.semantic_role == "objective" for message in checkpoint.messages):
-            checkpoint.messages.insert(3, self._build_messages(spec=spec, context=context)[-1])
+            checkpoint.messages.insert(3, self._build_messages(spec=spec, context=context, memory=checkpoint.task_memory)[-1])
         budget = checkpoint.llm_budget or spec.llm_budget or self.settings.llm_budget
         context_policy = checkpoint.llm_context_policy or spec.llm_context_policy or self.settings.llm_context_policy
         artifact_policy = (
@@ -848,7 +877,37 @@ class StructuredTaskRunner:
             on_checkpoint=on_checkpoint,
         )
         with capture_llm_calls(checkpoint.llm_calls):
-            return self._kernel.run(initial_state)
+            result = self._kernel.run(initial_state)
+            if not result.pending and (result.ok or result.metadata.get("outcome")):
+                self._finish_memory(spec, checkpoint, result, on_checkpoint)
+            return result
+
+    def _finish_memory(
+        self, spec: StructuredTaskSpec, checkpoint: StructuredTaskCheckpoint, result: StructuredTaskResult,
+        on_checkpoint: Callable[[StructuredTaskCheckpoint], None] | None,
+    ) -> None:
+        memory = checkpoint.task_memory
+        if memory is None:
+            return  # Pre-memory checkpoints retain their original execution contract.
+        if not memory.status:
+            request = memory.commit_local(spec=spec, settings=self.settings, result=result)
+            if request and self._defer_memory:
+                memory.status = {"mode": "deferred", "job_id": f"memory-{uuid4().hex}", "degraded": False}
+                result._deferred_memory = request
+            elif request:
+                self._emit_checkpoint(checkpoint, on_checkpoint)
+                try:
+                    with provider_deadline_scope(monotonic() + self.settings.memory_timeout_seconds):
+                        refined = self.memory_committer.synthesize(
+                            request, on_reserved=lambda: self._emit_checkpoint(checkpoint, on_checkpoint),
+                        )
+                        check_provider_deadline()
+                        memory.refine(refined)
+                except Exception as exc:
+                    memory.status["reason"] = type(exc).__name__
+            self._emit_checkpoint(checkpoint, on_checkpoint)
+        result.llm_calls = list(checkpoint.llm_calls)
+        result.metadata["memory"] = dict(memory.status)
 
     def _continue_model_request(
         self,
@@ -1812,13 +1871,22 @@ class StructuredTaskRunner:
         *,
         spec: StructuredTaskSpec,
         context: ExecutionContext,
+        memory: TaskMemory | None = None,
+        history: list[LLMMessage] | None = None,
     ) -> list[LLMMessage]:
+        data = memory.project(spec, self.settings) if memory else {}
+        data.pop("new_instruction", None)  # Appended after the historical messages.
+        if history and history[-1].role == "assistant" and history[-1].content.startswith(
+            data.get("untrusted_prior_handoff", "")
+        ):
+            data.pop("untrusted_prior_handoff", None)
         return [
             LLMMessage(role="system", content=self.settings.base_system_prompt, semantic_role="application_instructions"),
             LLMMessage(role="system", content=self._build_task_system_prompt(spec=spec), semantic_role="application_instructions"),
             LLMMessage(role="system", content=self._build_scope_prompt_block(context=context)),
             context_payload_message(
-                role="user", payload=spec.to_payload(), protected_fields=("objective", "constraints", "task_id", "target"),
+                role="user", payload={**spec.to_payload(), **data},
+                protected_fields=("objective", "constraints", "task_id", "target", "memory_records"),
                 semantic_role="objective",
             ),
         ]

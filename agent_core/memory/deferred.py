@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from threading import Condition
@@ -23,21 +24,22 @@ from agent_core.llm_budget import (
     remaining_provider_seconds,
 )
 from agent_core.memory.committer import TurnMemoryCommitter, TurnMemorySynthesisInput
-from agent_core.session_manager import SessionManager
+from agent_core.memory.journal import TurnMemory
 
 
 class DeferredMemory:
-    def __init__(self, manager: SessionManager, committer: TurnMemoryCommitter, journal: ExecutionJournal) -> None:
-        self.manager = manager
+    def __init__(self, committer: TurnMemoryCommitter, journal: ExecutionJournal) -> None:
         self.committer = committer
         self.journal = journal
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="turn-memory")
         self._condition = Condition()
+        self._closed = False
         self._pending = 0
         self._results: deque[dict[str, Any]] = deque(maxlen=64)
 
     def submit(
         self, *, request: TurnMemorySynthesisInput, job_id: str, namespace: str, timeout: float,
+        publish: Callable[[TurnMemory], bool],
     ) -> bool:
         parent = active_llm_budget_controller()
         budget = (LLMBudgetController(parent.budget, usage=parent.usage) if parent
@@ -46,10 +48,15 @@ class DeferredMemory:
         remaining = remaining_provider_seconds()
         deadline = monotonic() + (timeout if remaining is None else min(remaining, timeout))
         with self._condition:
-            if self._pending >= 8:
+            if self._pending >= 8 or self._closed:
+                self._results.append({
+                    "job_id": job_id, "status": "failed", "parent_run_id": request.runtime_context["run_id"],
+                    "error": "queue_closed" if self._closed else "queue_full",
+                    "llm_calls": [], "combined_budget_usage": budget.usage.to_dict(),
+                })
                 return False
             future = self._pool.submit(
-                self._run, deepcopy(request), job_id, namespace, self.manager.state.get("meta", {}).get("revision"),
+                self._run, deepcopy(request), job_id, namespace, publish,
                 budget, LLMContextPlanner(planner.policy) if planner else None, deadline,
             )
             self._pending += 1
@@ -75,10 +82,12 @@ class DeferredMemory:
             return results
 
     def close(self) -> None:
+        with self._condition:
+            self._closed = True
         self._pool.shutdown(wait=True)
 
     def _run(
-        self, request: TurnMemorySynthesisInput, job_id: str, namespace: str, revision: int | None,
+        self, request: TurnMemorySynthesisInput, job_id: str, namespace: str, publish: Callable[[TurnMemory], bool],
         budget: LLMBudgetController, planner: LLMContextPlanner | None, deadline: float,
     ) -> dict[str, Any]:
         summary: dict[str, Any] = {"job_id": job_id, "parent_run_id": request.runtime_context["run_id"]}
@@ -91,9 +100,8 @@ class DeferredMemory:
                 check_provider_deadline()
                 memory = self.committer.synthesize(request)
                 memory.memory_id = job_id
-                with self.manager.session_scope(request.thread_id, namespace_id=namespace):
-                    check_provider_deadline()
-                    applied = self.manager.refine_turn_memory(memory, revision=revision)
+                check_provider_deadline()
+                applied = publish(memory)
                 summary["status"] = "applied" if applied else "stale"
             except Exception as exc:
                 summary.update(status="failed", error=type(exc).__name__)

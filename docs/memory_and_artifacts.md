@@ -1,9 +1,71 @@
-# Conversation memory and tool-result artifacts
+# Memory and tool-result artifacts
 
 This document defines the current runtime contracts for incremental conversation
 memory and lossless application-tool results. Conversation memory is optional
 because headless structured tasks do not use sessions. Tool-result artifact
 storage is always enabled for both conversation and structured runs.
+
+## Autonomous task memory
+
+`StructuredTaskRunner` and `StructuredInvestigationRunner` store application
+records, validation and a working note in the structured checkpoint. They
+require no conversation session or thread. Use `MemoryUpdate` from
+`agent_core` with `StructuredTaskSpec.memory_updates`. The actions, limits
+and ranking rules are [shared with conversations](#validation-and-durable-records).
+The specification fingerprint includes the updates and synthesis choice.
+
+### Execution and continuation
+
+1. A new task projects its explicit changes before the first model call.
+   The objective, constraints, selected records and continuation instruction
+   are protected during context reduction. Planning, reflection and critique
+   receive the same records. Pending tools retain this state across restarts.
+2. The checkpoint stores the candidate ID, outcome, verdict, policy fingerprint,
+   evidence references, available revisions and the source of each change.
+   Application input survives rejection. Validator updates require
+   `verified_success`. A model verdict alone cannot certify a record.
+3. `AgentRunService.continue_run()` takes an independent snapshot of the
+   source's latest state per key. A change of environment revision starts
+   with empty memory. A policy change drops validator records, history and
+   handoff. A change of namespace, parent, thread or effective execution
+   scope prevents inheritance. Use an explicit policy version and supply
+   `RunContext.application_context["environment_revision"]` when inputs change.
+4. Replay includes at most the immediate source objective and instruction,
+   complete recent tool batches and the usable final answer. The history
+   selection uses `memory_max_turn_input_chars`. Older runs remain accessible
+   through `continued_from_run_id`. Rejected, partial and inconclusive answers
+   give a warning. Failed repair drafts and feedback stay in the source.
+   Historical observations cannot satisfy a new run's evidence requirements.
+   Provide task context needed again in the new specification or as records.
+
+Inspect `service.get(namespace_id=..., run_id=...).checkpoint.payload["task_memory"]`
+for the reduced snapshot and current changes. The raw run remains the audit
+source. Schema 8 stores task memory. Schemas 6 and 7 remain resumable.
+On continuation, the service can recover a bound schema 7 candidate and
+its verified updates. Unlabelled legacy history is omitted. The incremental
+JSON run store includes large fact maps in its immutable history prefix
+while running and writes self-contained pending and terminal snapshots.
+
+### Synthesis and recovery
+
+`memory_action="local"` is the task default. `"auto"` follows
+`CoreSettings.memory_synthesis`, and `"synthesize"` requests a model
+handoff even for simple updates. Withheld results stay local. The optional
+`memory_provider` defaults to the actor provider. The `task_memory` call
+uses the [shared input, output and deadline limits](#choosing-a-synthesis-mode).
+It receives the current objective and instruction, previous handoff,
+validation, one copy of the outcome and bounded tool status and reference
+data. The checkpoint already contains a local fallback before dispatch.
+Interrupted synthesis leaves that fallback in place on recovery.
+
+With `CoreSettings.memory_async=True`, the service schedules refinement
+after saving the terminal result and releasing the run lock. Only the
+original job and checkpoint generation can publish. An existing child
+keeps its own snapshot. A restart can lose queued work. The original
+result and its synchronous call totals stay unchanged. Use
+`service.wait_for_memory(timeout=60)` for reports and child costs, and
+`service.close()` at shutdown. A standalone runner without a run store
+performs requested synthesis synchronously.
 
 ## Incremental conversation memory
 
@@ -332,7 +394,7 @@ custom store.
 ### Persistence and memory interaction
 
 Pending conversation state schema version `"2"` and structured checkpoint
-schema version `6` persist reference envelopes, the effective
+schema versions `6` through `8` persist reference envelopes, the effective
 `ToolArtifactPolicy`, and `ToolArtifactUsage`. Resume restores the same read
 budgets instead of starting fresh.
 

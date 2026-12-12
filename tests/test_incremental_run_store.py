@@ -89,6 +89,33 @@ def test_failed_head_replacement_keeps_previous_generation_recoverable(tmp_path,
     assert len(list(tmp_path.rglob("history-*.json"))) == 1
 
 
+def test_task_facts_reuse_prefix_until_validation_without_mutating_live_state(tmp_path):
+    store = JsonFileRunStore(tmp_path)
+    state = running_state()
+    payload = state.checkpoint.payload
+    payload["messages"] = []
+    facts = {str(i): {"value": str(i)} for i in range(32)}
+    payload["task_memory"] = {"facts": facts}
+    with store.acquire_execution(**IDS):
+        store.save(state)
+        head = next(tmp_path.rglob("state.json"))
+        prefix = next(tmp_path.rglob("history-*.json"))
+        assert json.loads(head.read_bytes())["state_v1"]["checkpoint"]["payload"]["task_memory"]["facts"] == {}
+        assert len(payload["task_memory"]["facts"]) == 32
+        payload["messages"].append({"content": "observed"})
+        store.save(state)
+        assert next(tmp_path.rglob("history-*.json")) == prefix
+        assert store.load(**IDS).to_dict() == state.to_dict()
+        facts["1"]["value"] = "corrected"
+        store.save(state)
+        assert not prefix.exists()
+        assert store.load(**IDS).to_dict() == state.to_dict()
+        state.transition("completed")
+        store.save(state)
+        assert not list(tmp_path.rglob("history-*.json"))
+        assert json.loads(head.read_bytes()) == state.to_dict()
+
+
 @pytest.mark.parametrize("wal", [False, True])
 def test_journal_reuses_one_connection_without_delaying_commits(tmp_path, monkeypatch, wal):
     journal = SqliteExecutionJournal(tmp_path / "events.db", wal=wal)

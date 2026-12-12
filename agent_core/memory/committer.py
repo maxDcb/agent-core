@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from agent_core.context_planner import active_llm_context_planner
 from agent_core.llm.base import LLMCallOptions
@@ -13,6 +14,7 @@ from agent_core.memory.journal import (
     ExchangeMemory,
     TurnMemory,
 )
+from agent_core.settings import CoreSettings
 from agent_core.structured_synthesizer import StructuredSynthesisRequest, StructuredSynthesizer
 from agent_core.types import utc_now_iso
 
@@ -116,10 +118,20 @@ class TurnMemorySynthesisInput:
     domain_payload: dict[str, Any] | None = None
     domain_guidance: str = ""
     validation: dict[str, Any] | None = None
+    purpose: Literal["turn_memory", "task_memory"] = "turn_memory"
 
 
 class TurnMemoryCommitter:
     """Create one bounded turn record and its replacement operational handoff."""
+
+    @classmethod
+    def from_settings(cls, settings: CoreSettings, synthesizer: StructuredSynthesizer) -> TurnMemoryCommitter:
+        return cls(
+            synthesizer=synthesizer, instructions=settings.turn_memory_synthesis_prompt,
+            max_input_chars=settings.memory_max_turn_input_chars, max_output_tokens=settings.memory_max_output_tokens,
+            reasoning_effort=settings.memory_reasoning_effort, max_handoff_chars=settings.memory_max_handoff_chars,
+            max_turn_summary_chars=settings.memory_max_turn_summary_chars,
+        )
 
     def __init__(
         self,
@@ -140,7 +152,9 @@ class TurnMemoryCommitter:
         self.max_handoff_chars = max_handoff_chars
         self.max_turn_summary_chars = max_turn_summary_chars
 
-    def synthesize(self, synthesis_input: TurnMemorySynthesisInput) -> TurnMemory:
+    def synthesize(
+        self, synthesis_input: TurnMemorySynthesisInput, *, on_reserved: Callable[[], None] | None = None,
+    ) -> TurnMemory:
         controller_state = _project_json_mapping(
             synthesis_input.controller_state,
             max_chars=max(512, int(self.max_input_chars * 0.25)),
@@ -240,7 +254,7 @@ class TurnMemoryCommitter:
             limit = min(limit, planner.policy.reserved_output_tokens)
         synthesized = self.synthesizer.synthesize(
             request=StructuredSynthesisRequest(
-                target_name="turn_memory",
+                target_name=synthesis_input.purpose,
                 instructions=self.instructions + (
                     "\nRespect validation.outcome. Only verified_success passes independent validation. "
                     "Do not elevate an unverified assistant report to a confirmed fact."
@@ -252,6 +266,7 @@ class TurnMemoryCommitter:
                 output_format=MemorySynthesisResult.create_template().to_dict(),
                 payload=payload,
                 parser=MemorySynthesisResult.from_any,
+                on_reserved=on_reserved,
             )
         )
         if len(synthesized.turn_summary) > self.max_turn_summary_chars:

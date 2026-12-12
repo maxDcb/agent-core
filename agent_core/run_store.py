@@ -98,15 +98,23 @@ class JsonFileRunStore:
         if not all(isinstance(checkpoint.get(key), list) for key in _HISTORY):
             return state
         current = {key: checkpoint[key] for key in _HISTORY}
+        # A long continuation can inherit many keys even before its first tool call.
+        # The map stays stable until validation, so share it with the immutable prefix.
+        memory = checkpoint.get("task_memory")
+        facts = memory.get("facts") if isinstance(memory, dict) else None
+        if isinstance(facts, dict) and len(facts) >= _PREFIX_STEP:
+            current["task_facts"] = facts
         lengths = snapshot.lengths
         if lengths is not None:
             prefix = {key: current[key][:lengths[key]] for key in _HISTORY}
+            if "task_facts" in current:
+                prefix["task_facts"] = current["task_facts"]
             # JSON equality matters here, e.g. Python treats True and 1 as equal.
             if hashlib.sha256(_encode(prefix)).hexdigest() != snapshot.digest:
                 lengths = snapshot.lengths = None
                 snapshot.digest = None
         added = sum(len(current[key]) - (lengths[key] if lengths else 0) for key in _HISTORY)
-        if added >= _PREFIX_STEP:
+        if added >= _PREFIX_STEP or (lengths is None and "task_facts" in current):
             data = _encode(current)
             digest = hashlib.sha256(data).hexdigest()
             self._atomic_write(path.with_name(f"history-{digest}.json"), current)
@@ -117,6 +125,8 @@ class JsonFileRunStore:
         # RunCheckpoint.to_dict() copies the payload mapping. Never edit its lists in place.
         for key in _HISTORY:
             checkpoint[key] = current[key][lengths[key]:]
+        if "task_facts" in current:
+            checkpoint["task_memory"] = {**memory, "facts": {}}
         return {"history_sha256": snapshot.digest, "state_v1": state}
 
     @staticmethod
@@ -142,6 +152,8 @@ class JsonFileRunStore:
             checkpoint = state["checkpoint"]["payload"]
             for key in _HISTORY:
                 checkpoint[key] = base[key] + checkpoint[key]
+            if "task_facts" in base:
+                checkpoint["task_memory"]["facts"] = base["task_facts"]
             return AgentRunState.from_dict(state)
 
     def load(self, *, namespace_id: str, run_id: str) -> AgentRunState | None:

@@ -82,9 +82,13 @@ For a conversation with incremental memory:
    `RunStore`.
 7. Call `ConversationAgent.execute_turn()`.
 
+Structured runs keep scoped records in their checkpoints. Use `MemoryUpdate`
+and `AgentRunService.continue_run()` to carry corrections across autonomous
+tasks without a session.
+
 Conversation memory uses append-only exchange and turn journals plus a bounded
 operational handoff. Tool results are always externalized to an artifact store.
-See [Conversation memory and tool-result artifacts](../docs/memory_and_artifacts.md)
+See [Memory and tool-result artifacts](../docs/memory_and_artifacts.md)
 for lifecycle, recovery, projection and persistence details.
 
 ## Provider Notes
