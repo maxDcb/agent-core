@@ -9,6 +9,7 @@ from agent_core.execution_context import (
 )
 from agent_core.llm.base import LLMMessage
 from agent_core.logging_utils import get_logger, safe_preview
+from agent_core.memory.facts import MemoryUpdate
 from agent_core.run_context import RunContext
 from agent_core.session_manager import SessionManager
 from agent_core.settings import CoreSettings
@@ -44,7 +45,10 @@ class PromptBuilder:
             session_manager=session_manager,
         )
 
-    def build_messages(self, *, user_input: str, context: RunContext) -> list[LLMMessage]:
+    def build_messages(
+        self, *, user_input: str, context: RunContext, updates: tuple[MemoryUpdate, ...] = (),
+        policy: str | None = None,
+    ) -> list[LLMMessage]:
         base_messages = [
             LLMMessage(role="system", content=self.settings.base_system_prompt, semantic_role="application_instructions"),
         ]
@@ -67,7 +71,7 @@ class PromptBuilder:
         # chat messages.
         assembly = self.context_assembler.assemble(
             base_messages=base_messages,
-            user_input=user_input,
+            user_input=user_input, context=context, updates=updates, policy=policy,
         )
         messages = self._sanitize_messages(assembly.messages)
 

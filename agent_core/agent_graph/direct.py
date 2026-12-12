@@ -68,6 +68,7 @@ class DirectTurnOperations(Protocol):
         user_input: str,
         assistant_content: str,
         provider_failure: bool = False,
+        result_metadata: dict[str, Any] | None = None,
     ) -> None: ...
 
     def _refresh_memory_after_turn(self, *, turn_index: int) -> None: ...
@@ -339,6 +340,7 @@ class DirectTurnNodes:
             turn_index=state["turn_index"],
             user_input=state["user_input"],
             assistant_content=assistant_message.content,
+            result_metadata=assistant_message.metadata,
         )
         self.operations._refresh_memory_after_turn(turn_index=state["turn_index"])
         logger.info("Completing run_turn without additional tool calls")
@@ -415,6 +417,7 @@ class DirectTurnNodes:
             turn_index=state["turn_index"],
             user_input=state["user_input"],
             assistant_content=message,
+            result_metadata={"outcome": "partial_result"},
         )
         self.operations._refresh_memory_after_turn(turn_index=state["turn_index"])
         return {"result": AgentTurnResult(

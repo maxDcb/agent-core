@@ -55,11 +55,12 @@ def build_turn_memory_context_view(
     *,
     turn_index: int,
     exchange_memories: tuple[Mapping[str, Any], ...],
+    previous_handoff: str | None = None,
 ) -> TurnMemoryContextView:
     return TurnMemoryContextView(
         thread_id=thread_state.thread_id,
         turn_index=turn_index,
         meta=deepcopy(thread_state.meta),
-        previous_handoff=thread_state.session_view.content,
+        previous_handoff=thread_state.session_view.content if previous_handoff is None else previous_handoff,
         exchange_memories=deepcopy(exchange_memories),
     )

@@ -6,7 +6,7 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from time import monotonic
 from typing import Any, Literal, TypeAlias
 
@@ -14,6 +14,7 @@ from agent_core.evidence import EvidenceRecord, active_evidence_records
 from agent_core.execution_journal import record_execution_event
 from agent_core.llm.base import LLMMessage
 from agent_core.llm_budget import active_llm_budget_controller, remaining_provider_seconds
+from agent_core.memory.facts import MemoryUpdate, normalize_updates
 from agent_core.output_contracts import StructuredOutputContract
 from agent_core.run_context import RunContext
 
@@ -58,6 +59,10 @@ class AcceptanceResult:
     verdict: AcceptanceVerdict
     diagnostics: tuple[str, ...] = ()
     evidence_ids: tuple[str, ...] = ()
+    memory_updates: tuple[MemoryUpdate, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "memory_updates", normalize_updates(self.memory_updates))
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +192,9 @@ def evaluate_candidate(
         "policy_version": policy.version if policy else None,
         "missing_tools": missing,
         "evidence_ids": references,
+        **({"evidence_revisions": {
+            item.evidence_id: item.environment_revision for item in successful if item.environment_revision
+        }} if any(item.environment_revision for item in successful) else {}),
         "validator_invoked": validator_duration is not None,
         "duration_seconds": validator_duration,
     }
@@ -195,6 +203,8 @@ def evaluate_candidate(
         "outcome": outcome,
         "candidate_id": candidate_id,
         "acceptance": {**record, "diagnostics": diagnostics},
+        **({"memory_updates": [asdict(item) for item in decision.memory_updates]}
+           if outcome == "verified_success" and decision.memory_updates else {}),
         **({"termination_reason": capacity} if capacity is not None else {}),
     }
 

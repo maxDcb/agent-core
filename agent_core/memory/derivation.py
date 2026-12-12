@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from agent_core.investigation_models import StepReflection
 from agent_core.llm.base import LLMMessage
+from agent_core.memory.facts import memory_answer
 from agent_core.memory.journal import ExchangeMemory
 from agent_core.tool_artifacts import artifact_descriptor_from_message
 from agent_core.types import ToolExecutionStatus
@@ -109,7 +110,9 @@ def derive_final_response_memory(
     source_block_id: str,
     provider_failure: bool = False,
     origin: str = "runtime",
+    validation: dict[str, object] | None = None,
 ) -> ExchangeMemory:
+    status = validation or {}
     memory = ExchangeMemory.from_any(
         {
             "memory_id": f"turn-{turn_index:04d}-final-response",
@@ -117,10 +120,11 @@ def derive_final_response_memory(
             "turn_index": turn_index,
             "exchange_index": exchange_index,
             "kind": "provider_failure" if provider_failure else "final_response",
-            "summary": assistant_content,
+            "summary": memory_answer(assistant_content, status),
+            "domain_extensions": {"validation": status},
             "origin": origin,
             "risk_notes": ["The provider failed while completing this turn."] if provider_failure else [],
-            "confidence": 1.0,
+            "confidence": 1.0 if status.get("outcome") == "verified_success" else 0.0,
             "source_block_ids": [source_block_id],
         }
     )

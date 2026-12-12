@@ -3,11 +3,14 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
+from agent_core.execution_context import ExecutionContext
 from agent_core.llm.base import LLMMessage
 from agent_core.logging_utils import get_logger, safe_preview
 from agent_core.memory.context_block import ContextBlock, estimate_token_count
+from agent_core.memory.facts import MemoryUpdate, retrieve, same_context
 from agent_core.memory.history_compactor import CompactionPolicy, HistoryCompactor
 from agent_core.memory.thread_state import render_context_blocks_to_messages
+from agent_core.run_context import RunContext
 from agent_core.session_manager import SessionManager
 from agent_core.settings import CoreSettings
 from agent_core.tool_artifacts import active_tool_artifact_runtime
@@ -49,6 +52,9 @@ class ContextAssembler:
         base_messages: list[LLMMessage],
         user_input: str,
         retrieved_blocks: list[ContextBlock] | None = None,
+        context: RunContext | None = None,
+        updates: tuple[MemoryUpdate, ...] = (),
+        policy: str | None = None,
     ) -> ContextAssembly:
         """Select atomic blocks first, then flatten them at the provider boundary."""
 
@@ -68,9 +74,25 @@ class ContextAssembler:
         thread_state = self.session_manager.get_thread_state()
         injected_blocks: list[ContextBlock] = []
         session_view = thread_state.session_view
-        if session_view.generation > 0:
-            injected_blocks.append(session_view.as_context_block())
-
+        include_view = session_view.generation > 0
+        if context is not None and context.run_id is not None:
+            execution = ExecutionContext.from_run_context(context=context, settings=self.settings)
+            scope, revision = execution.scope_fingerprint(), execution.environment_revision()
+            blocks = thread_state.context_blocks
+            visible = []
+            for block in blocks:
+                if same_context(block.metadata.get("validation", {}), scope, revision, policy):
+                    visible.append(block)
+                elif block.metadata.get("turn_index") == session_view.through_turn_index:
+                    include_view = False
+            thread_state.context_blocks = visible
+            injected_blocks.extend(retrieve(
+                blocks, query=user_input, scope=scope,
+                revision=revision, pending=updates, policy=policy,
+                limit=self.settings.memory_retrieval_limit, max_chars=self.settings.memory_retrieval_chars,
+            ))
+        if include_view:
+            injected_blocks.insert(0, session_view.as_context_block())
         if retrieved_blocks:
             injected_blocks.extend(retrieved_blocks)
 

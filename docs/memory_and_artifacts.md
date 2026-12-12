@@ -9,7 +9,7 @@ storage is always enabled for both conversation and structured runs.
 
 ### Stored layers
 
-Conversation memory has three persisted layers:
+Conversation memory combines three persisted layers.
 
 1. `ExchangeMemory` is an append-only event for an atomic tool exchange,
    investigation reflection, final response or provider failure. A runtime
@@ -21,13 +21,96 @@ Conversation memory has three persisted layers:
    independent semantic merge and can be rebuilt deterministically from the
    turn journal.
 
-The raw context blocks remain the audit and recovery source. Only the latest
-`SessionView` and a recent suffix of raw history are projected into a later
-prompt; the full exchange and turn journals remain persisted.
+The raw context blocks remain the audit and recovery source. Later prompts
+include the latest applicable view, selected structured records and a suffix
+of recent history.
+
+### Validation and durable records
+
+The conversation block and final exchange carry the outcome, candidate,
+policy, evidence references, available revisions, run ID and timestamp.
+Rejected, failed and inconclusive answers are replaced by a warning during
+replay, archival and recovery. Their raw text remains in the session.
+The normal synthesis input includes validation and just one copy of the
+final answer. Unverified prose carries no authority to write a verified record.
+
+Use `MemoryUpdate` from `agent_core.conversation` with
+`RunOptions.direct(memory_updates=(update,))` or the investigation options.
+An application declares explicit user input. An independent validator can
+return `AcceptanceResult("accepted", memory_updates=(update,))`. The latter
+updates are recorded only for verified success. The types `fact`,
+`constraint` and `task` share a key space within a thread.
+
+| Action | Effect |
+|---|---|
+| `set` | Declare a value. A different value on an active key causes a conflict and withholds both values. |
+| `correct` | Replace a value or resolve a conflict. |
+| `revoke` | Retire the value. Omit the value argument. |
+
+The ordered blocks retain prior values for audit. Revocation changes active
+state and does not erase historical messages. Use a separate namespace for
+each project. The reader filters by namespace, thread, effective permissions
+and `application_context["environment_revision"]`. Verified records also
+require the same policy fingerprint. Change the policy version when its
+semantics change. Legacy messages without scope metadata remain readable.
+
+Records are pinned by default. Set `pinned=False` for on-demand records.
+Exact keys and word matches rank first, followed by pinned records and
+recency. The projection includes up to `memory_retrieval_limit` records
+(default 12) within `memory_retrieval_chars` (default 4,000 characters).
+The selector skips whole records that would exceed either bound. Store at
+most 32 updates per source per turn with distinct keys and values up to 1,024
+characters. Supply these explicitly from the application or its validator.
+Free text alone does not populate this ledger.
+
+### Choosing a synthesis mode
+
+`CoreSettings.memory_synthesis` defaults to `adaptive`. Simple acknowledgements
+and explicit changes without conflicts, tools or investigation state use a
+local turn. Use `always` or `local` for a fixed choice. The per-run
+`memory_action` accepts `auto`, `local` and `synthesize`. Withheld answers
+always stay local. Inspect `result.metadata["memory"]` for mode, reason and
+degradation. Local decisions are distinct from fallback after failure.
+
+`memory_max_input_tokens` (24,000 estimated), `memory_max_output_tokens`
+(1,024 requested) and `memory_timeout_seconds` (30) bound synthesis within
+the run allowance. Configure `memory_reasoning_effort`, `memory_model` and
+the orchestrator's `memory_provider` independently of the actor. Providers
+must support the requested output cap and cooperative deadlines. A late
+answer is discarded even if a custom provider ignores the deadline.
+
+Set `memory_async=True` to commit a local turn and schedule a refinement.
+One worker per orchestrator handles at most eight outstanding jobs. The
+provider must support concurrent use or have its own instance. A job may
+publish only against its original session revision and latest turn ID.
+After a restart the local turn survives and queued jobs are lost. A stale
+job, failure or saturated queue leaves the durable local state in effect.
+
+The returned result contains only synchronous calls. Use
+`orchestrator.wait_for_memory(timeout=60)` to drain up to 64 recent reports,
+or inspect the execution journal under the returned memory job ID. Each
+report has a status, the child's `llm_calls` and `combined_budget_usage`
+including the parent. Add only the child calls when aggregating costs.
+Call `orchestrator.close()` on shutdown, outside any session scope.
+
+### Segmented JSON sessions
+
+`JsonFileSessionStore` reads single-file sessions and writes full batches of
+16 records as immutable, SHA-256-addressed segments for context, tool history,
+exchanges and turns. The atomic session head stores the manifest, short tails,
+current view and remaining state. Writers check the revision before publishing.
+A missing or invalid segment fails the load. A crash before publication can
+leave an unreferenced segment. A later identical batch can reuse it.
+
+Back up the **whole session directory** including `segments/` while writes
+are quiescent. Older clients cannot reconstruct a segmented session. For
+single-file compatibility, open the store with `incremental=False`, load,
+then save with that store before downgrading. Custom stores still receive
+the full state. The runtime still reads and reconstructs the complete thread.
 
 ### One bounded synthesis call
 
-At most one memory-model call is made after a completed turn. Its input contains:
+At most one turn synthesis is requested after a completed turn. Its input includes the following.
 
 - the previous bounded handoff;
 - the current user request and assistant outcome;

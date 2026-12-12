@@ -55,6 +55,7 @@ from agent_core.llm_budget import (
     LLMBudgetExceededError,
     LLMBudgetUsage,
     active_llm_budget_controller,
+    check_provider_deadline,
     llm_budget_scope,
     model_continuation_scope,
     provider_deadline_scope,
@@ -63,11 +64,13 @@ from agent_core.llm_budget import (
 from agent_core.logging_utils import get_logger, safe_preview
 from agent_core.memory.committer import TurnMemoryCommitter, TurnMemorySynthesisInput
 from agent_core.memory.context_block import estimate_token_count
+from agent_core.memory.deferred import DeferredMemory
 from agent_core.memory.derivation import (
     derive_final_response_memory,
     derive_reflection_memory,
     derive_tool_exchange_memory,
 )
+from agent_core.memory.facts import local_memory_reason, memory_answer, same_context, turn_metadata, usable_outcome
 from agent_core.memory.journal import build_fallback_turn_memory
 from agent_core.memory.thread_state import (
     ThreadState,
@@ -134,6 +137,8 @@ class AgentOrchestrator:
         self.memory_provider = memory_provider if memory_provider is not None else provider
         self.registry = registry
         self.acceptance = acceptance
+        self._memory_options: ContextVar[RunOptions] = ContextVar("memory_options")
+        self._memory_status: ContextVar[dict[str, Any]] = ContextVar("memory_status")
         self.journal = journal or SqliteExecutionJournal(settings.session_file.resolve().parent / "execution.sqlite3")
         self.evidence_policy = evidence_policy
         self._deadline_timestamp: ContextVar[float | None] = ContextVar("conversation_deadline", default=None)
@@ -157,8 +162,13 @@ class AgentOrchestrator:
             synthesizer=self.structured_synthesizer,
             instructions=settings.turn_memory_synthesis_prompt,
             max_input_chars=settings.memory_max_turn_input_chars,
+            max_output_tokens=settings.memory_max_output_tokens,
+            reasoning_effort=settings.memory_reasoning_effort,
             max_handoff_chars=settings.memory_max_handoff_chars,
             max_turn_summary_chars=settings.memory_max_turn_summary_chars,
+        )
+        self._deferred = (
+            DeferredMemory(self.session_manager, self.memory_committer, self.journal) if settings.memory_async else None
         )
         self._direct_turn_nodes, self._direct_turn_kernel = build_direct_turn_kernel(
             backend=settings.agent_kernel_backend,
@@ -181,7 +191,11 @@ class AgentOrchestrator:
         }
 
     def _build_messages(self, user_input: str, *, context: RunContext) -> list[LLMMessage]:
-        messages = self.prompt_builder.build_messages(user_input=user_input, context=context)
+        messages = self.prompt_builder.build_messages(
+            user_input=user_input, context=context,
+            updates=self._memory_options.get().memory_updates,
+            policy=self.acceptance.fingerprint() if self.acceptance else None,
+        )
         logger.trace(
             "Built LLM message list",
             extra={
@@ -301,6 +315,8 @@ class AgentOrchestrator:
         artifact_runtime = active_tool_artifact_runtime()
         if artifact_runtime is not None:
             result.metadata = {**result.metadata, **artifact_runtime.to_metadata()}
+        if self._memory_status.get(None):
+            result.metadata["memory"] = dict(self._memory_status.get())
         if expose_trace_id:
             result.metadata = {**result.metadata, "run_trace_id": trace.run_id}
         failed = result.metadata.get("outcome") == "failed"
@@ -388,72 +404,110 @@ class AgentOrchestrator:
             return
 
         user_intent = self._message_content(conversation_block.content.get("user_message"))
-        assistant_outcome = self._message_content(conversation_block.content.get("assistant_message"))
+        validation = conversation_block.metadata.get("validation", {})
+        assistant_outcome = memory_answer(self._message_content(conversation_block.content.get("assistant_message")), validation)
         exchanges = journal.exchanges_for_turn(turn_index)
-        previous_handoff = journal.session_view.content if journal.session_view is not None else ""
-        memory_context = build_turn_memory_context_view(
-            thread_state,
-            turn_index=turn_index,
-            exchange_memories=tuple(item.to_dict() for item in exchanges),
+        view = thread_state.session_view
+        previous = next((block for block in reversed(thread_state.context_blocks)
+                         if block.kind == "conversation_turn" and block.metadata.get("turn_index") == view.through_turn_index), None)
+        previous_handoff = view.content
+        if previous and not same_context(
+            previous.metadata.get("validation", {}), validation.get("scope", ""),
+            validation.get("environment_revision"), validation.get("policy_fingerprint"),
+        ):
+            previous_handoff = ""
+
+        local_reason = local_memory_reason(
+            conversation_block, blocks=thread_state.context_blocks, mode=self.settings.memory_synthesis,
+            action=self._memory_options.get().memory_action, user_intent=user_intent,
+            simple=len(exchanges) == 1 and not controller_state,
         )
-        try:
-            turn_memory = self.memory_committer.synthesize(
-                TurnMemorySynthesisInput(
-                    thread_id=thread_state.thread_id,
-                    turn_index=turn_index,
-                    user_intent=user_intent,
-                    assistant_outcome=assistant_outcome,
-                    exchange_memories=exchanges,
-                    source_block_ids=[block.block_id for block in turn_blocks],
+        status = self._memory_status.get()
+        request = None
+        turn_memory = None
+        job_id = None
+        if local_reason is None:
+            try:
+                memory_context = build_turn_memory_context_view(
+                    thread_state, turn_index=turn_index, exchange_memories=tuple(item.to_dict() for item in exchanges),
+                    previous_handoff=previous_handoff,
+                )
+                request = TurnMemorySynthesisInput(
+                    thread_id=thread_state.thread_id, turn_index=turn_index, user_intent=user_intent,
+                    assistant_outcome=assistant_outcome, validation=validation,
+                    exchange_memories=exchanges, source_block_ids=[block.block_id for block in turn_blocks],
                     previous_handoff=previous_handoff,
                     runtime_context=self._memory_runtime_context_payload(context=self._active_run_context()),
                     controller_state=controller_state,
-                    domain_payload=self.domain_hooks.extend_turn_memory_payload(
-                        memory_context=memory_context,
-                    ),
-                    domain_guidance=self.domain_hooks.turn_memory_guidance(
-                        memory_context=memory_context,
-                    ),
+                    domain_payload=self.domain_hooks.extend_turn_memory_payload(memory_context=memory_context),
+                    domain_guidance=self.domain_hooks.turn_memory_guidance(memory_context=memory_context),
                 )
-            )
-        except Exception as exc:
-            logger.warning(
-                "TurnMemory synthesis failed; committing deterministic fallback",
-                extra={
-                    "turn_index": turn_index,
-                    "exception_type": type(exc).__name__,
-                    "error_preview": safe_preview(str(exc), limit=200),
-                },
-            )
+                if self._deferred:
+                    job_id = f"memory-{uuid4().hex}"
+                    local_reason = "pending"
+                else:
+                    with provider_deadline_scope(monotonic() + self.settings.memory_timeout_seconds):
+                        synthesized = self.memory_committer.synthesize(request)
+                        check_provider_deadline()
+                        turn_memory = synthesized
+                    status.update(mode="model", degraded=False)
+            except Exception as exc:
+                logger.warning("Turn memory synthesis failed", extra={"exception_type": type(exc).__name__})
+                status.update(mode="fallback", degraded=True, reason=type(exc).__name__)
+        if turn_memory is None:
             turn_memory = build_fallback_turn_memory(
-                thread_id=thread_state.thread_id,
-                turn_index=turn_index,
-                user_intent=user_intent,
-                assistant_outcome=assistant_outcome,
-                exchanges=exchanges,
+                thread_id=thread_state.thread_id, turn_index=turn_index, user_intent=user_intent,
+                assistant_outcome=assistant_outcome, exchanges=exchanges,
                 source_block_ids=[block.block_id for block in turn_blocks],
-                previous_handoff=previous_handoff,
-                controller_state=controller_state,
+                previous_handoff=previous_handoff, controller_state=controller_state if usable_outcome(validation) else None,
                 max_handoff_chars=self.settings.memory_max_handoff_chars,
                 max_turn_summary_chars=self.settings.memory_max_turn_summary_chars,
             )
-
+            if local_reason:
+                turn_memory.origin = "runtime"
+                turn_memory.degraded = False
+                if job_id:
+                    turn_memory.memory_id = job_id
+                if local_reason == "structured_update":
+                    turn_memory.handoff_after_turn = previous_handoff or (
+                        "Use the current structured records for this task."[:self.settings.memory_max_handoff_chars]
+                    )
+                elif local_reason in {"acknowledgement", "withheld"} and previous_handoff:
+                    turn_memory.handoff_after_turn = previous_handoff
+                status.update(mode="local", reason=local_reason, degraded=False)
         try:
             self.session_manager.commit_turn_memory(
-                turn_memory,
-                max_handoff_chars=self.settings.memory_max_handoff_chars,
+                turn_memory, max_handoff_chars=self.settings.memory_max_handoff_chars,
                 max_turn_summary_chars=self.settings.memory_max_turn_summary_chars,
+                max_active_tokens=self.settings.max_active_context_tokens,
             )
         except Exception as exc:
-            logger.warning(
-                "TurnMemory persistence failed; raw turn remains recoverable",
-                extra={
-                    "turn_index": turn_index,
-                    "exception_type": type(exc).__name__,
-                    "error_preview": safe_preview(str(exc), limit=200),
-                },
-            )
-        self._finish_post_turn_memory(turn_index=turn_index)
+            status.update(mode="recovery", degraded=True, reason=type(exc).__name__)
+            logger.warning("Turn memory persistence failed. Raw turn remains recoverable.",
+                           extra={"turn_index": turn_index, "exception_type": type(exc).__name__})
+            self._finish_post_turn_memory(turn_index=turn_index)
+            return
+        self._run_post_turn_hooks(turn_index=turn_index)
+        if job_id and request and self._deferred:
+            try:
+                queued = self._deferred.submit(
+                    request=request, job_id=job_id, namespace=self._active_run_context().namespace_id,
+                    timeout=self.settings.memory_timeout_seconds,
+                )
+                if queued:
+                    status.update(mode="deferred", job_id=job_id)
+                else:
+                    status.update(reason="queue_full", degraded=True)
+            except Exception as exc:
+                status.update(reason=type(exc).__name__, degraded=True)
+
+    def wait_for_memory(self, timeout: float | None = None) -> list[dict[str, Any]]:
+        """Drain completed asynchronous memory reports, including their separate provider costs."""
+        return self._deferred.wait(timeout) if self._deferred else []
+
+    def close(self) -> None:
+        if self._deferred:
+            self._deferred.close()
 
     def _active_run_context(self) -> RunContext:
         context = self._run_context_var.get()
@@ -521,6 +575,7 @@ class AgentOrchestrator:
         user_input: str,
         assistant_content: str,
         provider_failure: bool = False,
+        result_metadata: dict[str, Any] | None = None,
     ) -> None:
         # The provider still receives flat messages, but persisted history now
         # stores one whole user/assistant turn as a single atomic block.
@@ -529,6 +584,14 @@ class AgentOrchestrator:
             user_message=LLMMessage(role="user", content=user_input).to_history_dict(),
             assistant_message=LLMMessage(role="assistant", content=assistant_content).to_history_dict(),
         )
+        context = self._active_run_context()
+        execution = ExecutionContext.from_run_context(context=context, settings=self.settings)
+        conversation_block.metadata.update(turn_metadata(
+            {"outcome": "failed"} if provider_failure else result_metadata or {},
+            run_id=execution.run_id, scope=execution.scope_fingerprint(), revision=execution.environment_revision(),
+            updates=self._memory_options.get().memory_updates,
+            policy=self.acceptance.fingerprint() if self.acceptance else None,
+        ))
         exchange_index = (
             max(
                 (
@@ -546,6 +609,7 @@ class AgentOrchestrator:
             assistant_content=assistant_content,
             source_block_id=conversation_block.block_id,
             provider_failure=provider_failure,
+            validation=conversation_block.metadata["validation"],
         )
         self.session_manager.commit_conversation_turn(
             block=conversation_block,
@@ -568,6 +632,11 @@ class AgentOrchestrator:
             assistant_message=message_to_persistence_dict(assistant_message),
             tool_messages=[message_to_persistence_dict(message) for message in tool_messages],
         )
+        execution = ExecutionContext.from_run_context(context=self._active_run_context(), settings=self.settings)
+        tool_exchange_block.metadata["validation"] = {
+            "scope": execution.scope_fingerprint(), "environment_revision": execution.environment_revision(),
+            "policy_fingerprint": self.acceptance.fingerprint() if self.acceptance else None,
+        }
         exchange_memory = derive_tool_exchange_memory(
             thread_id=self.session_manager.session_id,
             turn_index=turn_index,
@@ -590,12 +659,14 @@ class AgentOrchestrator:
         user_input: str,
         assistant_content: str,
         provider_failure: bool = False,
+        result_metadata: dict[str, Any] | None = None,
     ) -> None:
         self._persist_conversation_turn_once(
             turn_index=turn_index,
             user_input=user_input,
             assistant_content=assistant_content,
             provider_failure=provider_failure,
+            result_metadata=result_metadata,
         )
 
     def _record_exchange_reflection(
@@ -797,7 +868,7 @@ class AgentOrchestrator:
         try:
             expires = time() + run_options.deadline_seconds if run_options.deadline_seconds is not None else None
             with (
-                self._run_scope(bound_context, expires),
+                self._run_scope(bound_context, expires, run_options),
                 tool_artifact_scope(artifact_runtime),
                 llm_context_scope(context_planner),
                 llm_budget_scope(budget_controller),
@@ -963,7 +1034,10 @@ class AgentOrchestrator:
                 )
                 expires = pending.get("deadline_timestamp")
                 with (
-                    self._run_scope(bound_context, expires if isinstance(expires, (int, float)) else None),
+                    self._run_scope(
+                        bound_context, expires if isinstance(expires, (int, float)) else None,
+                        self._run_options_from_pending(pending),
+                    ),
                     tool_artifact_scope(artifact_runtime),
                 ):
                     record_execution_event("run.resumed", {"thread_id": thread_id, "pending_id": pending_id})
@@ -1293,7 +1367,10 @@ class AgentOrchestrator:
                 raise ValueError("Context finalization returned no usable text")
         except (LLMProviderError, ValueError):
             content = "The investigation stopped at its context limit. Saved evidence remains available; the answer is incomplete."
-        self._persist_conversation_turn(turn_index=turn_index, user_input=user_input, assistant_content=content)
+        self._persist_conversation_turn(
+            turn_index=turn_index, user_input=user_input, assistant_content=content,
+            result_metadata={"outcome": "partial_result"},
+        )
         self._refresh_memory_after_turn(turn_index=turn_index)
         return AgentTurnResult(status="completed", content=content, metadata={"stop_reason": stop_reason, "outcome": "partial_result"})
 
@@ -1809,10 +1886,12 @@ class AgentOrchestrator:
         )
 
     @contextmanager
-    def _run_scope(self, context: RunContext, expires: float | None) -> Iterator[None]:
+    def _run_scope(self, context: RunContext, expires: float | None, options: RunOptions) -> Iterator[None]:
         assert context.run_id is not None
         deadline = monotonic() + expires - time() if expires is not None else None
         token = self._deadline_timestamp.set(expires)
+        memory_token = self._memory_options.set(options)
+        status_token = self._memory_status.set({})
         try:
             with (
                 execution_journal_scope(
@@ -1824,6 +1903,8 @@ class AgentOrchestrator:
             ):
                 yield
         finally:
+            self._memory_status.reset(status_token)
+            self._memory_options.reset(memory_token)
             self._deadline_timestamp.reset(token)
 
     def _evaluate_conversation_candidate(

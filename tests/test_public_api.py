@@ -125,6 +125,7 @@ def test_extension_conversation_and_observability_facades_are_explicit() -> None
         "ConversationAgent",
         "ConversationStateView",
         "JsonFileSessionStore",
+        "MemoryUpdate",
         "SessionManager",
         "SessionRepository",
         "SessionState",

@@ -259,17 +259,29 @@ repository.
 
 ## Incremental Conversation Memory
 
-Conversation memory is committed as an append-only journal instead of being
-re-summarized from the full thread:
+Each completed turn records the raw messages, validation verdict and exchange
+events before producing a bounded `TurnMemory`. The current `SessionView` is
+rebuilt from that journal. Rejected answers remain available for audit and are
+withheld from normal replay. The default `memory_synthesis="adaptive"` handles
+simple acknowledgements and explicit updates locally. More involved turns use
+the configured memory model.
 
-- every completed assistant/tool exchange produces an `ExchangeMemory`;
-- investigation reflections are reused as structured exchange-memory events;
-- one bounded `TurnMemory` is synthesized from the current turn's ordered
-  events after the final answer;
-- each turn stores an immutable turn summary and a complete replacement
-  operational handoff;
-- `SessionView` is the latest valid handoff and is rebuilt deterministically
-  from the append-only turn journal.
+Applications can preserve facts, constraints and open tasks across compaction.
+
+```python
+from agent_core import RunOptions
+from agent_core.conversation import MemoryUpdate
+
+options = RunOptions.direct(memory_updates=(
+    MemoryUpdate("participants", "32", action="correct"),
+    MemoryUpdate("seats_per_table", "6", kind="constraint"),
+))
+```
+
+Pass these options to `ConversationAgent.execute_turn`. Only declare values
+supplied by the user. For independently verified values, return updates from
+the validator in `AcceptanceResult`. See [memory and storage](docs/memory_and_artifacts.md)
+for conflict resolution, token limits, deferred synthesis and segmented backups.
 
 The turn-memory synthesizer never receives the complete conversation or an
 overflow backlog. A synthesis failure commits a deterministic fallback, so it
@@ -278,17 +290,14 @@ retried indefinitely. If execution stops after the raw conversation block is
 saved but before its memory commit, the next prompt build reconstructs the
 missing exchange and turn records without an LLM call.
 
-The replacement handoff is updated conservatively from the previous handoff and
-the current turn. Still-relevant facts, constraints, failed approaches and
-unresolved contradictions are retained even when the current turn does not
-repeat them. They are removed only when the objective changes or current
-evidence explicitly resolves, supersedes or invalidates them.
+The prose handoff is best effort. Explicit records survive a missing summary
+and remain available to bounded retrieval within their conversation scope.
 
 `CoreSettings.turn_memory_synthesis_prompt` customizes the single post-turn
 memory call. `memory_max_turn_input_chars`, `memory_max_handoff_chars`, and
 `memory_max_turn_summary_chars` bound its input and prose outputs. The complete
-turn journal remains persisted even though only the latest compact handoff is
-injected into later prompts.
+turn journal remains persisted. Later prompts receive the latest compact
+handoff and selected records alongside recent history.
 
 For long turns, cumulative controller state and runtime/domain JSON are
 projected first. The serialized fixed payload is then measured and its exact

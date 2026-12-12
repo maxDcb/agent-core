@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from inspect import Parameter, signature
 from typing import Any, Generic, TypeVar
 
+from agent_core.context_planner import estimate_llm_input_tokens
 from agent_core.context_projection import context_payload_message
 from agent_core.llm.base import BaseLLMProvider, LLMCallOptions, LLMCompletionResult, LLMMessage, completion_content
 from agent_core.llm_budget import run_budgeted_llm_call
@@ -79,6 +80,10 @@ class StructuredSynthesizer:
             )
 
         options = request.options or LLMCallOptions(response_format={"type": "json_object"})
+        if request.target_name == "turn_memory" and (
+            estimate_llm_input_tokens(messages=messages, options=options) > self.settings.memory_max_input_tokens
+        ):
+            raise ValueError("Turn memory exceeds its estimated input token allowance")
         raw_content = self._complete_text(messages=messages, options=options, purpose=request.target_name)
 
         if self.settings.log_synthesis_payloads:

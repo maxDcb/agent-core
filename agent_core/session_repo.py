@@ -9,11 +9,12 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Protocol
+from typing import Any, Protocol
 
 from agent_core.logging_utils import get_logger
 from agent_core.memory.context_block import ContextBlock
 from agent_core.memory.journal import IncrementalMemoryJournal
+from agent_core.memory.segments import read_segments, referenced_segments, write_segments
 from agent_core.run_store import JsonFileRunStore, RunExecutionBusyError
 from agent_core.run_trace import RunTrace
 from agent_core.types import SessionState, build_empty_session_state
@@ -148,7 +149,8 @@ class SessionRepository:
 
 
 class JsonFileSessionStore:
-    def __init__(self, session_file: Path) -> None:
+    def __init__(self, session_file: Path, *, incremental: bool = True) -> None:
+        self.incremental = incremental
         self.default_session_file = session_file
         self.default_session_file.parent.mkdir(parents=True, exist_ok=True)
         self.session_directory = self.default_session_file.parent
@@ -182,6 +184,13 @@ class JsonFileSessionStore:
                 extra={"session_file": str(session_file), "backup_path": str(backup_path)},
             )
             return build_empty_session_state(session_id=session_id, storage_backend=self.storage_backend)
+        if isinstance(state, dict):
+            try:
+                read_segments(session_file.parent / "segments", state)
+            except FileNotFoundError:
+                # A concurrent reset can retire the old generation after we read its head.
+                state = json.loads(session_file.read_bytes())
+                read_segments(session_file.parent / "segments", state)
         normalized = self._normalize_state(state, session_id=session_id)
         normalized_meta = normalized.setdefault("meta", {})
         observed_session_id = normalized_meta.get("session_id")
@@ -218,14 +227,32 @@ class JsonFileSessionStore:
         expected = _session_revision(state)
         try:
             with self._write_locks.acquire_execution(namespace_id="session", run_id=str(session_file.resolve())):
-                actual = _session_revision(self.load(session_id, namespace_id=namespace_id))
+                actual = 0
+                stored: Any = None
+                if session_file.exists():
+                    stored = json.loads(session_file.read_bytes())
+                    current = stored.get("meta") if isinstance(stored, dict) else None
+                    if isinstance(current, dict):
+                        if current.get("session_id") not in (None, session_id) or (
+                            namespace_id is not None and current.get("namespace_id") != namespace_id
+                        ):
+                            raise SessionConflictError(f"Stored identity differs for session {session_id!r}")
+                        actual = _session_revision(stored)
                 if expected != actual:
                     raise SessionConflictError(f"Stale session revision for {session_id!r}: expected {expected}, found {actual}")
                 meta = {**state.get("meta", {}), "session_id": session_id, "revision": actual + 1}
                 if namespace_id is not None:
                     meta["namespace_id"] = namespace_id
-                self._atomic_write_json(session_file, {**state, "meta": meta})
+                head: dict[str, Any] = {**state, "meta": meta}
+                if self.incremental:
+                    head = write_segments(session_file.parent / "segments", head, self._atomic_write_json)
+                self._atomic_write_json(session_file, head)
                 state.setdefault("meta", {}).update(meta)
+                for digest in referenced_segments(stored) - referenced_segments(head):
+                    try:
+                        (session_file.parent / "segments" / f"{digest}.json").unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("Could not retire an unused session segment")
         except RunExecutionBusyError as exc:
             raise SessionConflictError(f"Another worker is writing session {session_id!r}") from exc
 
@@ -414,7 +441,7 @@ class JsonFileSessionStore:
         try:
             with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
                 temporary_path = Path(handle.name)
-                json.dump(payload, handle, indent=2, ensure_ascii=False)
+                json.dump(payload, handle, separators=(",", ":"), ensure_ascii=False)
                 handle.write("\n")
                 handle.flush()
                 os.fsync(handle.fileno())

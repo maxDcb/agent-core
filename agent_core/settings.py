@@ -76,8 +76,22 @@ class CoreSettings:
     langchain_tracing_enabled: bool = False
     agent_kernel_backend: str = "native"
     capture_trace_payloads: bool = False
+    memory_synthesis: str = "adaptive"
+    memory_async: bool = False
+    memory_max_input_tokens: int = 24000
+    memory_max_output_tokens: int = 1024
+    memory_reasoning_effort: str | None = None
+    memory_timeout_seconds: float = 30.0
+    memory_retrieval_limit: int = 12
+    memory_retrieval_chars: int = 4000
 
     def __post_init__(self) -> None:
+        if self.memory_synthesis not in {"always", "adaptive", "local"}:
+            raise ValueError("Invalid memory_synthesis mode")
+        if type(self.memory_async) is not bool:
+            raise ValueError("memory_async must be boolean")
+        if type(self.memory_timeout_seconds) not in (int, float) or not 0 < self.memory_timeout_seconds < float("inf"):
+            raise ValueError("memory_timeout_seconds must be finite and positive")
         self.llm_budget = LLMBudget.from_any(self.llm_budget)
         self.llm_context_policy = LLMContextPolicy.from_any(self.llm_context_policy)
         self.tool_artifact_policy = ToolArtifactPolicy.from_any(self.tool_artifact_policy)
@@ -87,6 +101,10 @@ class CoreSettings:
         self.allowed_read_roots = [path.resolve() for path in self.allowed_read_roots]
         self.allowed_http_methods = [method.strip().upper() for method in self.allowed_http_methods if method.strip()]
         for field_name in (
+            "memory_max_input_tokens",
+            "memory_max_output_tokens",
+            "memory_retrieval_limit",
+            "memory_retrieval_chars",
             "memory_max_turn_input_chars",
             "memory_max_handoff_chars",
             "memory_max_turn_summary_chars",

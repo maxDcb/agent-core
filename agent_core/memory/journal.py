@@ -356,6 +356,7 @@ class IncrementalMemoryJournal:
     max_handoff_chars: int = DEFAULT_MAX_HANDOFF_CHARS
     max_turn_summary_chars: int = DEFAULT_MAX_TURN_SUMMARY_CHARS
     schema_version: str = MEMORY_SCHEMA_VERSION
+    refinement: TurnMemory | None = None
 
     def __post_init__(self) -> None:
         if self.session_view is None:
@@ -368,6 +369,7 @@ class IncrementalMemoryJournal:
             "exchanges": [item.to_dict() for item in self.exchanges],
             "turns": [item.to_dict() for item in self.turns],
             "session_view": self.session_view.to_dict() if self.session_view is not None else None,
+            **({"refinement": self.refinement.to_dict()} if self.refinement else {}),
             "view_policy": {
                 "max_handoff_chars": self.max_handoff_chars,
                 "max_turn_summary_chars": self.max_turn_summary_chars,
@@ -440,6 +442,7 @@ class IncrementalMemoryJournal:
             thread_id=thread_id,
             exchanges=_deduplicate_by_memory_id(exchanges),
             turns=sorted(_deduplicate_by_memory_id(turns), key=lambda item: item.turn_index),
+            refinement=TurnMemory.from_any(payload.get("refinement")),
             session_view=SessionView.empty(thread_id=thread_id),
             max_handoff_chars=effective_handoff_limit,
             max_turn_summary_chars=effective_summary_limit,
@@ -520,6 +523,19 @@ class IncrementalMemoryJournal:
             for turn in sorted(self.turns, key=lambda item: item.turn_index)
             if len(turn.handoff_after_turn) <= max_handoff_chars
         ]
+        # A deferred result can only refine the latest provisional generation.
+        # The original turn remains an immutable record even after refinement.
+        refinement = self.refinement
+        if refinement and self.turns:
+            latest = self.turns[-1]
+            if (refinement.memory_id == latest.memory_id and refinement.turn_index == latest.turn_index
+                    and refinement.thread_id == self.thread_id and latest.origin == "runtime"
+                    and refinement.origin == "model" and valid_turns and valid_turns[-1] is latest
+                    and len(refinement.handoff_after_turn) <= max_handoff_chars
+                    and len(refinement.turn_summary) <= self.max_turn_summary_chars):
+                valid_turns[-1] = refinement
+            else:
+                self.refinement = None
         self.session_view = (
             SessionView.from_turn_memory(valid_turns[-1], generation=len(valid_turns))
             if valid_turns
@@ -645,6 +661,8 @@ def _bounded_document(value: str, *, max_chars: int) -> str:
 def _exchange_summary_lines(exchanges: list[ExchangeMemory], *, max_items: int) -> list[str]:
     summaries: list[str] = []
     for exchange in exchanges:
+        if exchange.kind in {"final_response", "provider_failure"}:
+            continue
         summary = _normalize_text(exchange.summary, limit=600)
         if summary and summary.casefold() not in {item.casefold() for item in summaries}:
             summaries.append(summary)

@@ -6,6 +6,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from threading import Lock, RLock
 from typing import Any
+from weakref import WeakValueDictionary
 
 from agent_core.llm.base import LLMMessage
 from agent_core.logging_utils import get_logger
@@ -14,6 +15,7 @@ from agent_core.memory.derivation import (
     derive_final_response_memory,
     derive_tool_exchange_memory,
 )
+from agent_core.memory.facts import memory_answer, same_context
 from agent_core.memory.history_compactor import CompactionPolicy, HistoryCompactor
 from agent_core.memory.journal import (
     ExchangeMemory,
@@ -45,7 +47,7 @@ class SessionManager:
         self._state_var: ContextVar[SessionState | None] = ContextVar("session_state", default=None)
         self._scope_depth_var: ContextVar[int] = ContextVar("session_scope_depth", default=0)
         self._locks_guard = Lock()
-        self._session_locks: dict[tuple[str | None, str], RLock] = {}
+        self._session_locks: WeakValueDictionary[tuple[str | None, str], RLock] = WeakValueDictionary()
         self._active_session_id = default_session_id
         self._active_namespace_id: str | None = None
         self.activate_session(default_session_id)
@@ -266,6 +268,7 @@ class SessionManager:
         *,
         max_handoff_chars: int,
         max_turn_summary_chars: int,
+        max_active_tokens: int | None = None,
     ) -> bool:
         journal = self.get_memory_journal()
         changed = journal.commit_turn(
@@ -275,7 +278,7 @@ class SessionManager:
         )
         if not changed:
             return False
-        self._save_memory_transaction(journal)
+        self._save_memory_transaction(journal, max_active_tokens=max_active_tokens)
         logger.debug(
             "Committed turn memory",
             extra={
@@ -287,6 +290,22 @@ class SessionManager:
                 "handoff_chars": len(memory.handoff_after_turn),
             },
         )
+        return True
+
+    def refine_turn_memory(self, memory: TurnMemory, *, revision: int | None) -> bool:
+        """Publish only while the same provisional turn still owns the handoff."""
+        if self.state.get("meta", {}).get("revision") != revision:
+            return False
+        journal = self.get_memory_journal()
+        if (not journal.turns or journal.refinement is not None
+                or journal.turns[-1].memory_id != memory.memory_id
+                or self.get_next_turn_index() != memory.turn_index + 1):
+            return False
+        journal.refinement = memory
+        journal.rebuild_session_view(max_handoff_chars=journal.max_handoff_chars)
+        if journal.refinement is None:
+            return False
+        self._save_memory_transaction(journal)
         return True
 
     def reconcile_memory(
@@ -311,17 +330,24 @@ class SessionManager:
                 max_handoff_chars=max_handoff_chars,
             )
 
+        exchange_ids = {item.memory_id for item in journal.exchanges}
+        committed_turns = {turn.turn_index for turn in journal.turns}
+        block_ids: dict[int, list[str]] = {}
+        next_exchange: dict[int, int] = {}
         for block in context_blocks:
             turn_index = block.metadata.get("turn_index")
             if not isinstance(turn_index, int):
                 continue
+            block_ids.setdefault(turn_index, []).append(block.block_id)
             if block.kind == "tool_exchange":
                 exchange_index = block.metadata.get("exchange_index")
                 if not isinstance(exchange_index, int):
                     continue
+                next_exchange[turn_index] = max(next_exchange.get(turn_index, 0), exchange_index + 1)
                 memory_id = f"turn-{turn_index:04d}-exchange-{exchange_index:02d}-runtime"
-                if any(item.memory_id == memory_id for item in journal.exchanges):
+                if memory_id in exchange_ids:
                     continue
+                exchange_ids.add(memory_id)
                 assistant_payload = block.content.get("assistant_message")
                 assistant_message = (
                     LLMMessage.from_history_dict(assistant_payload)
@@ -353,31 +379,26 @@ class SessionManager:
             for block in context_blocks
             if block.kind == "conversation_turn" and isinstance(block.metadata.get("turn_index"), int)
         ]
+        statuses = {block.metadata["turn_index"]: block.metadata.get("validation", {}) for block in conversation_blocks}
         for block in sorted(conversation_blocks, key=lambda item: int(item.metadata["turn_index"])):
             turn_index = int(block.metadata["turn_index"])
-            exchange_index = (
-                max(
-                    (
-                        int(candidate.metadata["exchange_index"])
-                        for candidate in context_blocks
-                        if candidate.kind == "tool_exchange"
-                        and candidate.metadata.get("turn_index") == turn_index
-                        and isinstance(candidate.metadata.get("exchange_index"), int)
-                    ),
-                    default=-1,
-                )
-                + 1
-            )
             final_memory_id = f"turn-{turn_index:04d}-final-response"
-            assistant_content = self._message_content(block.content.get("assistant_message"))
+            if final_memory_id in exchange_ids and turn_index in committed_turns:
+                continue
+            exchange_index = next_exchange.get(turn_index, 0)
+            validation = block.metadata.get("validation", {})
+            assistant_content = memory_answer(self._message_content(block.content.get("assistant_message")), validation)
             user_intent = self._message_content(block.content.get("user_message"))
-            if not any(item.memory_id == final_memory_id for item in journal.exchanges):
+            if final_memory_id not in exchange_ids:
+                exchange_ids.add(final_memory_id)
                 appended = journal.append_exchange(
                     derive_final_response_memory(
                         thread_id=self.session_id,
                         turn_index=turn_index,
                         exchange_index=exchange_index,
                         assistant_content=assistant_content,
+                        validation=validation,
+                        provider_failure=validation.get("outcome") == "failed",
                         source_block_id=block.block_id,
                         origin="recovery",
                     )
@@ -385,21 +406,25 @@ class SessionManager:
                 changed = appended or changed
                 recovered = appended or recovered
 
-            if journal.turn_for_index(turn_index) is not None:
+            if turn_index in committed_turns:
                 continue
             exchanges = journal.exchanges_for_turn(turn_index)
+            prior = max((index for index in committed_turns if index < turn_index), default=-1)
+            previous_handoff = ""
+            if same_context(statuses.get(prior, {}), validation.get("scope", ""),
+                            validation.get("environment_revision"), validation.get("policy_fingerprint")):
+                if journal.session_view and journal.session_view.through_turn_index == prior:
+                    previous_handoff = journal.session_view.content
+                else:
+                    previous_handoff = journal.handoff_before_turn(turn_index)
             fallback = build_fallback_turn_memory(
                 thread_id=self.session_id,
                 turn_index=turn_index,
                 user_intent=user_intent,
                 assistant_outcome=assistant_content,
                 exchanges=exchanges,
-                source_block_ids=[
-                    candidate.block_id
-                    for candidate in context_blocks
-                    if candidate.metadata.get("turn_index") == turn_index
-                ],
-                previous_handoff=journal.handoff_before_turn(turn_index),
+                source_block_ids=block_ids[turn_index],
+                previous_handoff=previous_handoff,
                 max_handoff_chars=max_handoff_chars,
                 max_turn_summary_chars=max_turn_summary_chars,
                 origin="recovery",
@@ -409,6 +434,7 @@ class SessionManager:
                 max_handoff_chars=max_handoff_chars,
                 max_turn_summary_chars=max_turn_summary_chars,
             )
+            committed_turns.add(turn_index)
             changed = committed or changed
             recovered = committed or recovered
 
@@ -529,10 +555,18 @@ class SessionManager:
         )
         return True
 
-    def _save_memory_transaction(self, journal: IncrementalMemoryJournal) -> None:
+    def _save_memory_transaction(
+        self, journal: IncrementalMemoryJournal, *, max_active_tokens: int | None = None,
+    ) -> None:
         state_before = deepcopy(self.state)
         try:
             self.state["memory"] = journal.to_dict()
+            if max_active_tokens is not None:
+                compacted = HistoryCompactor(CompactionPolicy(max_active_tokens=max_active_tokens)).compact(
+                    self.get_thread_state()
+                )
+                self.state["active_block_ids"] = [block.block_id for block in compacted.active_blocks]
+                self.state["overflow_block_ids"] = [block.block_id for block in compacted.overflow_blocks]
             self._save()
         except Exception:
             self.state = state_before

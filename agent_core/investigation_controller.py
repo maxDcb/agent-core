@@ -91,7 +91,10 @@ class ToolExecutor(Protocol):
 
 
 class ConversationPersister(Protocol):
-    def __call__(self, *, turn_index: int, user_input: str, assistant_content: str) -> None: ...
+    def __call__(
+        self, *, turn_index: int, user_input: str, assistant_content: str,
+        result_metadata: dict[str, Any] | None = None,
+    ) -> None: ...
 
 
 class MemoryRefresher(Protocol):
@@ -1104,6 +1107,7 @@ class InvestigationController:
             turn_index=turn_index,
             user_input=user_input,
             assistant_content=final_content,
+            result_metadata=final_metadata,
         )
         self.refresh_memory_after_turn(
             turn_index=turn_index,

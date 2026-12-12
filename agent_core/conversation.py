@@ -8,6 +8,7 @@ from uuid import uuid4
 from agent_core.conversation_state import ConversationStateView, TurnMemoryContextView
 from agent_core.llm.base import LLMCallRecord, capture_llm_calls
 from agent_core.llm_budget import LLMBudgetExceededError
+from agent_core.memory.facts import MemoryUpdate
 from agent_core.orchestrator import AgentOrchestrator
 from agent_core.run_context import RunContext
 from agent_core.run_models import (
@@ -31,6 +32,7 @@ __all__ = [
     "ConversationStateView",
     "TurnMemoryContextView",
     "JsonFileSessionStore",
+    "MemoryUpdate",
     "SessionManager",
     "SessionRepository",
     "SessionState",

@@ -128,6 +128,7 @@ class ContextBlock:
             return []
         return [LLMMessage(
             role="assistant", semantic_role="runtime_guidance",
+            metadata={"context_handoff": True} if self.metadata.get("context_handoff") else {},
             content=("Derived historical context. Check material claims against their source evidence.\n\n" + system_text),
         )]
 
@@ -143,7 +144,14 @@ class ContextBlock:
         if isinstance(user_payload, dict):
             rendered.append(LLMMessage.from_history_dict(user_payload))
         if isinstance(assistant_payload, dict):
-            rendered.append(LLMMessage.from_history_dict(assistant_payload))
+            from agent_core.memory.facts import memory_answer
+
+            message = LLMMessage.from_history_dict(assistant_payload)
+            validation = self.metadata.get("validation", {})
+            if validation:
+                message.metadata["validation"] = validation.copy()
+            message.content = memory_answer(message.content, validation)
+            rendered.append(message)
         return rendered
 
     def _render_tool_exchange(self) -> list[LLMMessage]:
