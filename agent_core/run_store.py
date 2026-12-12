@@ -4,11 +4,13 @@ import hashlib
 import json
 import os
 from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from threading import Lock
-from typing import BinaryIO, Protocol
+from threading import Lock, local
+from typing import Any, BinaryIO, Protocol
+from weakref import WeakValueDictionary
 
 from agent_core.run_models import AgentRunState
 
@@ -18,7 +20,21 @@ class RunExecutionBusyError(RuntimeError):
 
 
 _LOCK_REGISTRY_GUARD = Lock()
-_LOCK_REGISTRY: dict[str, Lock] = {}
+_LOCK_REGISTRY: WeakValueDictionary[str, Lock] = WeakValueDictionary()
+_HISTORY = ("messages", "tool_history", "llm_calls")
+_PREFIX_STEP = 12
+
+
+def _encode(payload: object) -> bytes:
+    return (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+
+
+@dataclass
+class _Snapshot:
+    # Only the execution owner may reuse a prefix. Never retain mutable aliases to live state.
+    digest: str | None = None
+    lengths: dict[str, int] | None = None
+    cleanup: bool = True
 
 
 class RunStore(Protocol):
@@ -34,9 +50,11 @@ class RunStore(Protocol):
 
 
 class JsonFileRunStore:
-    """Lossless single-process JSON store for autonomous run state."""
+    """Atomic JSON snapshots with optional immutable history prefixes during execution."""
 
-    def __init__(self, root_directory: Path) -> None:
+    def __init__(self, root_directory: Path, *, incremental: bool = True) -> None:
+        self.incremental = incremental
+        self._local = local()
         self.root_directory = root_directory.resolve()
         self.root_directory.mkdir(parents=True, exist_ok=True)
 
@@ -50,18 +68,87 @@ class JsonFileRunStore:
         self._atomic_write(path, state.to_dict())
 
     def save(self, state: AgentRunState) -> None:
-        self._atomic_write(
-            self._run_path(namespace_id=state.context.namespace_id, run_id=state.run_id),
-            state.to_dict(),
-        )
+        path = self._run_path(namespace_id=state.context.namespace_id, run_id=state.run_id)
+        payload = state.to_dict()
+        snapshot: _Snapshot | None = getattr(self._local, "snapshots", {}).get(path)
+        if snapshot is None:
+            self._atomic_write(path, payload)
+            return
+        previous = snapshot.digest
+        if (
+            self.incremental and state.status == "running" and state.checkpoint is not None
+            and state.checkpoint.kind == "structured_task"
+        ):
+            payload = self._pack_history(path, payload, snapshot)
+        else:
+            snapshot.digest = snapshot.lengths = None
+        # The head is the only commit point. An interrupted replacement leaves the old prefix readable.
+        self._atomic_write(path, payload)
+        if snapshot.cleanup or previous != snapshot.digest:
+            snapshot.cleanup = False
+            for orphan in path.parent.glob("history-*.json"):
+                if orphan.name != f"history-{snapshot.digest}.json" and _valid_digest(orphan.stem[8:]):
+                    with suppress(OSError):
+                        orphan.unlink()
+
+    def _pack_history(
+        self, path: Path, state: dict[str, Any], snapshot: _Snapshot,
+    ) -> dict[str, Any]:
+        checkpoint = state["checkpoint"]["payload"]
+        if not all(isinstance(checkpoint.get(key), list) for key in _HISTORY):
+            return state
+        current = {key: checkpoint[key] for key in _HISTORY}
+        lengths = snapshot.lengths
+        if lengths is not None:
+            prefix = {key: current[key][:lengths[key]] for key in _HISTORY}
+            # JSON equality matters here, e.g. Python treats True and 1 as equal.
+            if hashlib.sha256(_encode(prefix)).hexdigest() != snapshot.digest:
+                lengths = snapshot.lengths = None
+                snapshot.digest = None
+        added = sum(len(current[key]) - (lengths[key] if lengths else 0) for key in _HISTORY)
+        if added >= _PREFIX_STEP:
+            data = _encode(current)
+            digest = hashlib.sha256(data).hexdigest()
+            self._atomic_write(path.with_name(f"history-{digest}.json"), current)
+            snapshot.digest = digest
+            lengths = snapshot.lengths = {key: len(current[key]) for key in _HISTORY}
+        if lengths is None:
+            return state
+        # RunCheckpoint.to_dict() copies the payload mapping. Never edit its lists in place.
+        for key in _HISTORY:
+            checkpoint[key] = current[key][lengths[key]:]
+        return {"history_sha256": snapshot.digest, "state_v1": state}
+
+    @staticmethod
+    def _read_state(path: Path) -> AgentRunState | None:
+        while True:
+            head = path.read_bytes()
+            payload = json.loads(head)
+            if not isinstance(payload, dict) or "state_v1" not in payload:
+                return AgentRunState.from_dict(payload)
+            digest = payload.get("history_sha256")
+            if not _valid_digest(digest):
+                raise ValueError("Invalid run history reference")
+            try:
+                data = path.with_name(f"history-{digest}.json").read_bytes()
+            except FileNotFoundError as exc:
+                if path.read_bytes() != head:
+                    continue  # Concurrent compaction committed a new head.
+                raise ValueError("Missing run history prefix") from exc
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError("Corrupt run history prefix")
+            base = json.loads(data)
+            state = payload["state_v1"]
+            checkpoint = state["checkpoint"]["payload"]
+            for key in _HISTORY:
+                checkpoint[key] = base[key] + checkpoint[key]
+            return AgentRunState.from_dict(state)
 
     def load(self, *, namespace_id: str, run_id: str) -> AgentRunState | None:
         path = self._run_path(namespace_id=namespace_id, run_id=run_id)
         if not path.exists():
             return None
-        with path.open("r", encoding="utf-8") as handle:
-            payload = json.load(handle)
-        return AgentRunState.from_dict(payload)
+        return self._read_state(path)
 
     def list(self, *, namespace_id: str, parent_id: str | None = None) -> list[AgentRunState]:
         directory = self._namespace_directory(namespace_id)
@@ -70,9 +157,8 @@ class JsonFileRunStore:
         states: list[AgentRunState] = []
         for path in directory.glob("*/state.json"):
             try:
-                with path.open("r", encoding="utf-8") as handle:
-                    state = AgentRunState.from_dict(json.load(handle))
-            except (OSError, json.JSONDecodeError):
+                state = self._read_state(path)
+            except (OSError, ValueError):
                 continue
             if state is not None and (parent_id is None or state.context.parent_id == parent_id):
                 states.append(state)
@@ -94,9 +180,14 @@ class JsonFileRunStore:
                 _lock_file_non_blocking(handle)
             except OSError as exc:
                 raise RunExecutionBusyError(f"Agent run is already executing: {run_id}") from exc
+            if not hasattr(self._local, "snapshots"):
+                self._local.snapshots = {}
+            path = lock_path.with_name("state.json")
+            self._local.snapshots[path] = _Snapshot()
             try:
                 yield
             finally:
+                del self._local.snapshots[path]
                 _unlock_file(handle)
         finally:
             if handle is not None:
@@ -113,10 +204,9 @@ class JsonFileRunStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary_path: Path | None = None
         try:
-            with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+            with NamedTemporaryFile("wb", dir=path.parent, delete=False) as handle:
                 temporary_path = Path(handle.name)
-                json.dump(payload, handle, indent=2, ensure_ascii=False)
-                handle.write("\n")
+                handle.write(_encode(payload))
                 handle.flush()
                 os.fsync(handle.fileno())
             temporary_path.replace(path)
@@ -124,6 +214,10 @@ class JsonFileRunStore:
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
             raise
+
+
+def _valid_digest(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
 def _storage_key(value: str) -> str:

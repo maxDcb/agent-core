@@ -29,7 +29,6 @@ from agent_core.domain_hooks import DomainHooks
 from agent_core.evidence import (
     EVIDENCE_TOOL_NAME,
     EvidencePolicy,
-    active_evidence_ids,
     record_tool_evidence,
 )
 from agent_core.execution_context import (
@@ -1834,7 +1833,7 @@ class AgentOrchestrator:
     ) -> tuple[dict[str, Any], LLMMessage | None]:
         metadata = evaluate_candidate(
             policy=self.acceptance, objective=objective, content=content, output=output, contract=contract,
-            context=self._active_run_context(), evidence_ids=active_evidence_ids(),
+            context=self._active_run_context(),
             execution_state={"tool_calls_used": tool_calls_used}, partial=partial,
         )
         feedback = None

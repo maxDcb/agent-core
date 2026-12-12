@@ -20,7 +20,14 @@ from agent_core.context_planner import (
 )
 from agent_core.context_projection import LLMContextRequest, prepare_llm_context
 from agent_core.execution_journal import active_execution_journal, record_execution_event
-from agent_core.llm.base import LLMCallOptions, LLMCompletionResult, LLMMessage, LLMTokenUsage
+from agent_core.llm.base import (
+    LLMCallOptions,
+    LLMCompletionResult,
+    LLMMessage,
+    LLMTokenUsage,
+    capture_llm_calls,
+    publish_llm_completion,
+)
 from agent_core.llm.errors import LLMProviderError
 from agent_core.llm.provider_contracts import (
     ProviderContinuation,
@@ -153,6 +160,7 @@ class LLMBudgetUsage:
     reported_reasoning_tokens: int | None = None
     reported_cached_input_tokens: int | None = None
     reported_cache_creation_input_tokens: int | None = None
+    calls_with_retries: int = 0
 
     @property
     def accounted_total_tokens(self) -> int:
@@ -160,7 +168,11 @@ class LLMBudgetUsage:
 
     @property
     def token_usage_complete(self) -> bool:
-        return self.calls_completed == self.calls_with_token_usage and self.calls_failed == 0
+        return (
+            self.calls_started == self.calls_completed == self.calls_with_token_usage
+            and self.calls_failed == self.calls_with_retries == self.provider_requests_failed == 0
+            and self.provider_requests_started <= self.calls_started
+        )
 
     @property
     def provider_request_accounting_complete(self) -> bool:
@@ -176,6 +188,7 @@ class LLMBudgetUsage:
             "calls_failed": self.calls_failed,
             "calls_rejected": self.calls_rejected,
             "calls_with_token_usage": self.calls_with_token_usage,
+            "calls_with_retries": self.calls_with_retries,
             "token_usage_complete": self.token_usage_complete,
             "accounted_input_tokens": self.accounted_input_tokens,
             "accounted_output_tokens": self.accounted_output_tokens,
@@ -249,6 +262,7 @@ class LLMBudgetUsage:
             calls_failed=non_negative_int("calls_failed"),
             calls_rejected=non_negative_int("calls_rejected"),
             calls_with_token_usage=non_negative_int("calls_with_token_usage"),
+            calls_with_retries=non_negative_int("calls_with_retries"),
             accounted_input_tokens=non_negative_int("accounted_input_tokens"),
             accounted_output_tokens=non_negative_int("accounted_output_tokens"),
             reported_input_tokens=non_negative_int("reported_input_tokens"),
@@ -757,6 +771,7 @@ def run_budgeted_llm_call(
 ) -> T:
     controller = active_llm_budget_controller()
     logical_call = _LogicalCall(f"llm-{uuid4().hex}", purpose, on_reserved, category)
+    journal_call_id = logical_call.call_id if active_execution_journal() is not None else None
     record_execution_event(
         "model.requested",
         {
@@ -816,13 +831,26 @@ def run_budgeted_llm_call(
             logical_call.reservation = reservation
         if on_reserved is not None and (controller is not None or context_planner is not None):
             on_reserved()
+        started = time.monotonic()
         try:
-            result = invoke(projected, effective_options)
+            # Providers may publish internally or only return a value. The runtime
+            # owns one record per admitted invocation, including legacy text calls.
+            with capture_llm_calls() as publications:
+                result = invoke(projected, effective_options)
+        except Exception as error:
+            publish_llm_completion(LLMCompletionResult(
+                content="", model=model, duration_seconds=time.monotonic() - started,
+                provider_attempts=max(1, logical_call.request_count),
+                stop_reason=error.stop_reason if isinstance(error, LLMProviderError) else "unknown",
+            ), purpose=purpose, journal_call_id=journal_call_id, failed=True)
+            raise
         finally:
             if controller is not None and not instrumented and logical_call.request_count == 0:
                 controller.usage.calls_with_unknown_provider_requests += 1
     except Exception as exc:
         if controller is not None and reservation is not None:
+            if logical_call.request_count > 1:
+                controller.usage.calls_with_retries += 1
             controller.fail_call(reservation)
         record_execution_event(
             "model.failed",
@@ -840,28 +868,50 @@ def run_budgeted_llm_call(
     finally:
         _ACTIVE_LOGICAL_CALL.reset(token)
     completion = result if isinstance(result, LLMCompletionResult) else None
+    reported = publications[-1] if publications else None
+    captured = completion or LLMCompletionResult(
+        content="", model=model, usage=reported.usage if reported else None,
+        provider=reported.provider if reported else None,
+        provider_attempts=reported.provider_attempts if reported else 1,
+        provider_request_id=reported.provider_request_id if reported else None,
+        model_backend=reported.model_backend if reported else None,
+        request_parameters=reported.request_parameters if reported else {},
+        stop_reason=reported.stop_reason if reported else "unknown",
+        provider_stop_reason=reported.provider_stop_reason if reported else None,
+    )
+    captured = replace(
+        captured, model=captured.model or model,
+        usage=captured.usage or (reported.usage if reported else None),
+        provider_attempts=max(
+            captured.provider_attempts, logical_call.request_count, reported.provider_attempts if reported else 1,
+        ),
+        duration_seconds=captured.duration_seconds if captured.duration_seconds is not None else time.monotonic() - started,
+    )
+    publish_llm_completion(captured, purpose=purpose, journal_call_id=journal_call_id)
     if continuations is not None:
         returned = completion.continuation if completion is not None else None
         if returned is not None and accepts_provider_continuation(provider, model=model, continuation=returned):
             continuations[continuation_key] = returned
         else:
             continuations.pop(continuation_key, None)
-    usage = completion.usage if completion is not None else None
+    usage = captured.usage
     if controller is not None and reservation is not None:
+        if captured.provider_attempts > 1:
+            controller.usage.calls_with_retries += 1
         controller.complete_call(reservation, usage)
     record_execution_event(
         "model.completed",
         {
             "purpose": purpose,
             "category": category,
-            "stop_reason": completion.stop_reason if completion is not None else "unknown",
-            "provider": completion.provider if completion is not None else None,
-            "model": completion.model if completion is not None else model,
-            "provider_stop_reason": completion.provider_stop_reason if completion is not None else None,
-            "provider_request_id": completion.provider_request_id if completion is not None else None,
+            "stop_reason": captured.stop_reason,
+            "provider": captured.provider,
+            "model": captured.model,
+            "provider_stop_reason": captured.provider_stop_reason,
+            "provider_request_id": captured.provider_request_id,
             "physical_requests_observed": logical_call.request_count,
             "usage": usage.to_dict() if usage is not None else None,
-            "request_parameters": completion.request_parameters if completion is not None else {},
+            "request_parameters": captured.request_parameters,
             **_recordable_model_response(completion, result),
         },
         correlation_id=logical_call.call_id,

@@ -9,7 +9,7 @@ from math import isfinite
 from time import monotonic, time
 from typing import Any, Literal, Protocol, TypedDict, cast
 
-from agent_core.acceptance import AcceptancePolicy, evaluate_candidate, repair_feedback
+from agent_core.acceptance import AcceptancePolicy, evaluate_candidate, repair_feedback, verified_candidate
 from agent_core.agent_graph.state import normalize_agent_kernel_backend
 from agent_core.context_planner import (
     LLMContextPlanner,
@@ -25,7 +25,8 @@ from agent_core.context_projection import (
 )
 from agent_core.evidence import (
     EVIDENCE_TOOL_NAME,
-    active_evidence_ids,
+    EvidenceRecord,
+    local_tool_observation,
     record_tool_evidence,
 )
 from agent_core.execution_context import ExecutionContext
@@ -39,6 +40,7 @@ from agent_core.llm.base import (
     LLMToolCall,
     LLMToolDefinition,
     LLMUsageSummary,
+    capture_llm_calls,
 )
 from agent_core.llm.errors import LLMProviderError
 from agent_core.llm_budget import (
@@ -251,6 +253,7 @@ class StructuredTaskSpec:
     investigation_reflection: Literal["on_stagnation", "every_batch", "disabled"] = "on_stagnation"
     investigation_plan: bool = True
     investigation_review: bool = True
+    initial_reads: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.task_id = _clean_string(self.task_id, default="structured_task")
@@ -282,6 +285,15 @@ class StructuredTaskSpec:
             raise ValueError("Unsupported investigation_reflection")
         if not isinstance(self.investigation_plan, bool) or not isinstance(self.investigation_review, bool):
             raise ValueError("investigation_plan and investigation_review must be booleans")
+        unique: dict[tuple[str, str], dict[str, Any]] = {}
+        for name, arguments in self.initial_reads:
+            if name not in self.allowed_tools or not isinstance(arguments, dict):
+                raise ValueError("Initial reads require an allowed tool and a JSON object")
+            encoded = json.dumps(arguments, sort_keys=True, allow_nan=False, separators=(",", ":"))
+            unique[name, encoded] = json.loads(encoded)
+        self.initial_reads = [(name, args) for (name, _), args in unique.items()]
+        if len(self.initial_reads) > self.max_tool_calls:
+            raise ValueError("Initial reads exceed max_tool_calls")
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -295,7 +307,7 @@ class StructuredTaskSpec:
 
     def fingerprint(self) -> str:
         contract = self.output_contract
-        payload = {
+        payload: dict[str, Any] = {
             "task_id": self.task_id,
             "system_prompt": self.system_prompt,
             "objective": self.objective,
@@ -331,6 +343,8 @@ class StructuredTaskSpec:
             payload["investigation"] = True
         if self.deadline_seconds is not None:
             payload["deadline_seconds"] = self.deadline_seconds
+        if self.initial_reads:
+            payload["initial_reads"] = self.initial_reads
         if self.max_schema_repairs != 1:
             payload["max_schema_repairs"] = self.max_schema_repairs
         if self.investigation_reflection != "on_stagnation":
@@ -371,9 +385,14 @@ class StructuredTaskResult:
     pending_id: str | None = None
     pending_tool_name: str | None = None
 
+    @property
+    def verified(self) -> bool:
+        return self.ok and not self.pending and verified_candidate(self.metadata, self.raw_content, self.output)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
+            "verified": self.verified,
             "task_id": self.task_id,
             "output": self.output,
             "raw_content": self.raw_content,
@@ -382,7 +401,9 @@ class StructuredTaskResult:
             "iterations": self.iterations,
             "tool_calls_used": self.tool_calls_used,
             "llm_calls": [call.to_dict() for call in self.llm_calls],
-            "usage": LLMUsageSummary.from_calls(self.llm_calls).to_dict(),
+            "usage": LLMUsageSummary.from_calls(
+                self.llm_calls, budget_usage=self.metadata.get("llm_budget_usage"),
+            ).to_dict(),
             "metadata": dict(self.metadata),
             "pending": self.pending,
             "pending_id": self.pending_id,
@@ -610,6 +631,22 @@ class StructuredTaskRunner:
             operations=self,
         )
 
+    def _prepare_initial_reads(self, spec: StructuredTaskSpec, checkpoint: StructuredTaskCheckpoint) -> None:
+        """Seed a real tool batch, preserving per-call mediation, evidence, and recovery."""
+        if not spec.initial_reads:
+            return
+        calls = [
+            LLMToolCall(f"initial-{len(checkpoint.messages)}-{index}", name, json.dumps(args, sort_keys=True, allow_nan=False))
+            for index, (name, args) in enumerate(spec.initial_reads)
+        ]
+        checkpoint.messages.append(LLMMessage(
+            role="assistant", content="", tool_calls=calls, metadata={"initial_reads": True},
+        ))
+        checkpoint.pending_tool_calls = [
+            StructuredToolCallCheckpoint(call.id, call.name, call.arguments_json) for call in calls
+        ]
+        checkpoint.phase = "tools"
+
     def run(
         self,
         *,
@@ -630,6 +667,7 @@ class StructuredTaskRunner:
             tool_artifact_policy=artifact_policy,
             deadline_timestamp=time() + spec.deadline_seconds if spec.deadline_seconds is not None else None,
         )
+        self._prepare_initial_reads(spec, checkpoint)
         controller = LLMBudgetController(budget) if budget is not None else None
         context_planner = LLMContextPlanner(context_policy) if context_policy is not None else None
         artifact_runtime = self._build_artifact_runtime(
@@ -681,7 +719,7 @@ class StructuredTaskRunner:
             role="user", payload={"task": spec.to_payload(), "new_instruction": instruction},
             protected_fields=("new_instruction",), semantic_role="runtime_guidance",
         )
-        return StructuredTaskCheckpoint(
+        checkpoint = StructuredTaskCheckpoint(
             spec_fingerprint=spec.fingerprint(),
             phase="model_request",
             messages=[
@@ -695,6 +733,9 @@ class StructuredTaskRunner:
             tool_artifact_policy=spec.tool_artifact_policy or self.settings.tool_artifact_policy,
             deadline_timestamp=time() + spec.deadline_seconds if spec.deadline_seconds is not None else None,
         )
+
+        self._prepare_initial_reads(spec, checkpoint)
+        return checkpoint
 
     def resume(
         self,
@@ -793,6 +834,12 @@ class StructuredTaskRunner:
                 task_id=spec.task_id,
                 failure_reason=str(exc),
             )
+        for name, _ in spec.initial_reads:
+            if not registry.is_independent_read(name):
+                return StructuredTaskResult(
+                    ok=False, task_id=spec.task_id,
+                    failure_reason=f"Initial read tool must be registered as independent_read: {name}",
+                )
         initial_state = self._kernel_nodes.initial_state(
             spec=spec,
             context=context,
@@ -800,7 +847,8 @@ class StructuredTaskRunner:
             checkpoint=checkpoint,
             on_checkpoint=on_checkpoint,
         )
-        return self._kernel.run(initial_state)
+        with capture_llm_calls(checkpoint.llm_calls):
+            return self._kernel.run(initial_state)
 
     def _continue_model_request(
         self,
@@ -878,11 +926,6 @@ class StructuredTaskRunner:
                 metadata={"termination_reason": exc.termination_reason},
             )
 
-        self._record_llm_call(
-            checkpoint=checkpoint,
-            completion=llm_response,
-            purpose=purpose,
-        )
         checkpoint.messages.append(
             LLMMessage(
                 role="assistant",
@@ -1028,6 +1071,10 @@ class StructuredTaskRunner:
         checkpoint: StructuredTaskCheckpoint,
         on_checkpoint: Callable[[StructuredTaskCheckpoint], None] | None,
     ) -> StructuredTaskResult | None:
+        initial_batch = next((
+            message.metadata.get("initial_reads") is True
+            for message in reversed(checkpoint.messages) if message.role == "assistant"
+        ), False)
         artifact_context_exhausted = False
         artifact_budget_exhausted = False
         evidence_budget_exhausted = False
@@ -1176,6 +1223,9 @@ class StructuredTaskRunner:
             checkpoint.finalization_kind = "budget"
             checkpoint.finalization_reason = "Maximum number of structured task tool calls reached."
             checkpoint.raw_failure_content = checkpoint.messages[-1].content if checkpoint.messages else ""
+        elif initial_batch:
+            # Host-provided reads spend tool budget, never an actor iteration.
+            checkpoint.phase = "model_request"
         elif checkpoint.iterations >= spec.max_iterations:
             checkpoint.phase = "finalization"
             checkpoint.finalization_kind = "budget"
@@ -1226,11 +1276,6 @@ class StructuredTaskRunner:
                 llm_calls=list(checkpoint.llm_calls),
             )
 
-        self._record_llm_call(
-            checkpoint=checkpoint,
-            completion=llm_response,
-            purpose="structured_finalization",
-        )
         checkpoint.messages.append(
             LLMMessage(
                 role="assistant",
@@ -1309,20 +1354,26 @@ class StructuredTaskRunner:
         )
         digest = hashlib.sha256(response.content.encode()).hexdigest()
         stored = checkpoint.candidate_record
-        if stored is None or stored.get("digest") != digest:
+        fingerprint = self.acceptance.fingerprint() if self.acceptance else None
+        if stored is None or stored.get("digest") != digest or stored.get("policy_fingerprint") != fingerprint:
             investigation = checkpoint.investigation_state or {}
             notes = investigation.get("metadata") or {}
             review = notes.get("final_review") or {}
             review_state = review.get("status") if review.get("candidate_sha256") == digest else None
             forced = bool(result.metadata.get("forced_finalization"))
+            local = tuple(
+                EvidenceRecord(sequence=index + 1, **checkpoint.tool_history[index]["local_observation"])
+                for index in reversed(range(max(0, len(checkpoint.tool_history) - 100), len(checkpoint.tool_history)))
+                if "local_observation" in checkpoint.tool_history[index]
+            )
             candidate = evaluate_candidate(
                 policy=self.acceptance,
+                local_observations=local,
                 objective=spec.objective,
                 content=response.content,
                 output=result.output,
                 context=bound,
                 contract=spec.output_contract,
-                evidence_ids=active_evidence_ids(),
                 execution_state={
                     "iterations": checkpoint.iterations,
                     "tool_calls_used": checkpoint.tool_calls_used,
@@ -1337,7 +1388,7 @@ class StructuredTaskRunner:
                 candidate.update(outcome="inconclusive", termination_reason="final_review_unavailable")
             if forced and candidate["outcome"] != "verified_success":
                 candidate.setdefault("termination_reason", notes.get("stop_reason") or "budget_exhausted")
-            checkpoint.candidate_record = {"digest": digest, "metadata": candidate}
+            checkpoint.candidate_record = {"digest": digest, "metadata": candidate, "policy_fingerprint": fingerprint}
             self._emit_checkpoint(checkpoint, on_checkpoint)
         else:
             candidate = stored["metadata"]
@@ -1498,21 +1549,6 @@ class StructuredTaskRunner:
         record_execution_event(
             "run.checkpointed",
             {"checkpoint_sequence": checkpoint.sequence, "phase": checkpoint.phase, "iterations": checkpoint.iterations},
-        )
-
-    @staticmethod
-    def _record_llm_call(
-        *,
-        checkpoint: StructuredTaskCheckpoint,
-        completion: LLMCompletionResult,
-        purpose: str,
-    ) -> None:
-        checkpoint.llm_calls.append(
-            LLMCallRecord.from_completion(
-                completion,
-                call_index=len(checkpoint.llm_calls) + 1,
-                purpose=purpose,
-            )
         )
 
     def _append_budget_exhausted_tool_responses(
@@ -1941,6 +1977,15 @@ class StructuredTaskRunner:
             )
             if evidence is not None:
                 history_item["evidence_id"] = evidence.evidence_id
+            elif self.acceptance is not None:
+                local = local_tool_observation(
+                    namespace_id=context.namespace_id, run_id=context.run_id, tool_name=tool_name,
+                    tool_call_id=tool_call_id, operation_id=dispatched.operation_id,
+                    status=tool_status, content=tool_content, arguments=arguments,
+                    artifact_id=history_item.get("artifact_id"), scope_fingerprint=context.scope_fingerprint(),
+                    environment_revision=context.environment_revision(result.metadata),
+                )
+                history_item.update(evidence_id=local["evidence_id"], local_observation=local)
         return tool_message, history_item, None
 
     def _finalize_result(

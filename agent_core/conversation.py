@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 from uuid import uuid4
 
 from agent_core.conversation_state import ConversationStateView, TurnMemoryContextView
@@ -43,6 +43,8 @@ class ConversationAgent:
 
     def __init__(self, *, orchestrator: AgentOrchestrator, run_store: RunStore) -> None:
         self.orchestrator = orchestrator
+        policy = getattr(orchestrator, "acceptance", None)
+        self.acceptance_fingerprint = policy.fingerprint() if policy else None
         self.run_store = run_store
 
     def execute_turn(
@@ -88,6 +90,8 @@ class ConversationAgent:
             state = self.run_store.load(namespace_id=namespace_id, run_id=run_id)
             if state is None:
                 raise KeyError(f"Unknown run: {run_id}")
+            if state.acceptance_fingerprint != self.acceptance_fingerprint:
+                raise ValueError("Run id is already bound to a different acceptance policy")
             if state.status != "pending":
                 if state.result is not None:
                     return state.result
@@ -144,7 +148,16 @@ class ConversationAgent:
     ) -> AgentRunResult:
         existing = self.run_store.load(namespace_id=context.namespace_id, run_id=context.run_id or "")
         objective_digest = hashlib.sha256(user_input.encode()).hexdigest()
+        options_fingerprint = hashlib.sha256(json.dumps(
+            asdict(options) if options else None, sort_keys=True, default=str,
+        ).encode()).hexdigest()
         if existing is not None:
+            if existing.acceptance_fingerprint != self.acceptance_fingerprint:
+                raise ValueError("Run id is already bound to a different acceptance policy")
+            if existing.strategy != (options.mode if options else "direct") or (
+                existing.options_fingerprint is not None and existing.options_fingerprint != options_fingerprint
+            ):
+                raise ValueError("Run id is already bound to different run options")
             if existing.spec_id != "conversation_turn" or existing.context != context:
                 raise ValueError(f"Run id is already bound to a different request: {context.run_id}")
             if existing.objective_digest is not None and existing.objective_digest != objective_digest:
@@ -159,6 +172,8 @@ class ConversationAgent:
             spec_id="conversation_turn",
             context=context,
             objective_digest=objective_digest,
+            acceptance_fingerprint=self.acceptance_fingerprint,
+            options_fingerprint=options_fingerprint,
         )
         self.run_store.create(state)
         state.transition("running")

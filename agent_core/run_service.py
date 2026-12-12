@@ -16,7 +16,7 @@ from agent_core.execution_journal import (
     execution_journal_scope,
     record_execution_event,
 )
-from agent_core.llm.base import BaseLLMProvider
+from agent_core.llm.base import BaseLLMProvider, LLMCallRecord
 from agent_core.logging_utils import safe_preview
 from agent_core.policy_engine import PolicyEngine
 from agent_core.run_context import RunContext
@@ -64,6 +64,7 @@ class AgentRunService:
         evidence_policy: EvidencePolicy | None = None,
     ) -> None:
         self.settings = settings
+        self.acceptance_fingerprint = acceptance.fingerprint() if acceptance else None
         self.run_store = run_store
         directory = Path(getattr(run_store, "root_directory", settings.session_file.parent))
         self.journal = journal or SqliteExecutionJournal(directory / "execution.sqlite3")
@@ -122,6 +123,7 @@ class AgentRunService:
                 run_id=resolved_run_id,
                 strategy="structured",
                 spec_id=spec.task_id,
+                acceptance_fingerprint=self.acceptance_fingerprint,
                 context=bound_context,
             )
             self.run_store.create(state)
@@ -190,6 +192,7 @@ class AgentRunService:
                 run_id=resolved_run_id,
                 strategy="structured",
                 spec_id=spec.task_id,
+                acceptance_fingerprint=self.acceptance_fingerprint,
                 context=bound_context,
                 checkpoint=RunCheckpoint(kind="structured_task", sequence=checkpoint.sequence, payload=checkpoint.to_dict()),
                 continued_from_run_id=source_run_id,
@@ -500,19 +503,26 @@ class AgentRunService:
     ) -> AgentRunResult:
         execution_context = ExecutionContext.from_run_context(context=state.context, settings=self.settings)
         executor = self._executor_for(spec)
+        active_checkpoint = resume_checkpoint
+
+        def track_checkpoint(checkpoint: StructuredTaskCheckpoint) -> None:
+            nonlocal active_checkpoint
+            active_checkpoint = checkpoint
+            persist_checkpoint(checkpoint)
+
         try:
             if resume_checkpoint is None:
                 task_result = executor.run(
                     spec=spec,
                     context=execution_context,
-                    on_checkpoint=persist_checkpoint,
+                    on_checkpoint=track_checkpoint,
                 )
             else:
                 task_result = executor.resume(
                     spec=spec,
                     context=execution_context,
                     checkpoint=resume_checkpoint,
-                    on_checkpoint=persist_checkpoint,
+                    on_checkpoint=track_checkpoint,
                 )
         except StructuredTaskRecoveryError as exc:
             attempt.finish("blocked", failure_reason=str(exc))
@@ -538,7 +548,10 @@ class AgentRunService:
                 message="Agent run execution failed.",
                 detail=str(exc),
             )
-            result = AgentRunResult(run_id=state.run_id, status="failed", error=error)
+            result = AgentRunResult(
+                run_id=state.run_id, status="failed", error=error,
+                llm_calls=list(active_checkpoint.llm_calls) if active_checkpoint else [],
+            )
             state.error = error
             state.result = result
             attempt.finish("failed", failure_reason=error.message)
@@ -630,9 +643,13 @@ class AgentRunService:
             message=message,
             retryable=False,
         )
+        raw_calls = state.checkpoint.payload.get("llm_calls") if state.checkpoint is not None else None
         result = AgentRunResult(
             run_id=state.run_id,
             status="blocked",
+            llm_calls=[
+                call for raw in raw_calls if (call := LLMCallRecord.from_dict(raw)) is not None
+            ] if isinstance(raw_calls, list) else [],
             error=error,
             metadata={"recovery_blocked": True, **(metadata or {})},
         )
@@ -655,8 +672,9 @@ class AgentRunService:
                 failure_reason="Execution ownership was lost before the run reached a terminal state.",
             )
 
-    @staticmethod
-    def _validate_binding(*, state: AgentRunState, spec: StructuredTaskSpec, context: RunContext) -> None:
+    def _validate_binding(self, *, state: AgentRunState, spec: StructuredTaskSpec, context: RunContext) -> None:
+        if state.acceptance_fingerprint != self.acceptance_fingerprint:
+            raise ValueError("Run id is already bound to a different acceptance policy")
         if state.strategy != "structured" or state.spec_id != spec.task_id or state.context != context:
             raise ValueError(f"Run id is already bound to a different request: {state.run_id}")
 

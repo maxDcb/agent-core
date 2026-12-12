@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from threading import local
 from typing import TYPE_CHECKING, Any, Protocol
 
 from agent_core.types import utc_now_iso
@@ -55,10 +56,12 @@ def _serialize_payload(payload: dict[str, Any]) -> str:
 class SqliteExecutionJournal:
     """Local, durable event store with an atomic sequence per namespace and run."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, wal: bool = True) -> None:
         self.path = path.resolve()
+        self._local = local()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as connection, connection:
+            connection.execute("PRAGMA journal_mode=WAL" if wal else "PRAGMA journal_mode=DELETE").fetchone()
             connection.executescript("""
                 CREATE TABLE IF NOT EXISTS execution_events_v1 (
                     namespace_id TEXT NOT NULL,
@@ -80,7 +83,22 @@ class SqliteExecutionJournal:
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10.0)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA synchronous=FULL")
         return connection
+
+    @contextmanager
+    def connection_scope(self) -> Iterator[sqlite3.Connection]:
+        """Reuse only within a synchronous run on this thread. Never span a transaction across calls."""
+        existing = getattr(self._local, "connection", None)
+        if existing is not None:
+            yield existing
+            return
+        with closing(self._connect()) as connection:
+            self._local.connection = connection
+            try:
+                yield connection
+            finally:
+                del self._local.connection
 
     def append(
         self, *, namespace_id: str, run_id: str, kind: str, payload: dict[str, Any],
@@ -92,7 +110,7 @@ class SqliteExecutionJournal:
         if not isinstance(payload, dict):
             raise ValueError("Event payload must be a JSON object")
         serialized = _serialize_payload(payload)
-        with closing(self._connect()) as connection, connection:
+        with self.connection_scope() as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             if deduplicate and correlation_id is not None:
                 latest = connection.execute(
@@ -137,7 +155,7 @@ class SqliteExecutionJournal:
                 filters.append(f"{column} {operator} ?")
                 params.append(value)
         direction = "DESC" if newest_first else "ASC"
-        with closing(self._connect()) as connection:
+        with self.connection_scope() as connection:
             rows = connection.execute(
                 f"SELECT * FROM execution_events_v1 WHERE {' AND '.join(filters)} ORDER BY sequence {direction} LIMIT ?",
                 [*params, limit],
@@ -148,7 +166,7 @@ class SqliteExecutionJournal:
         """Remove one application's events as an explicit retention operation."""
         if not namespace_id.strip():
             raise ValueError("Event namespace must be nonempty")
-        with closing(self._connect()) as connection, connection:
+        with self.connection_scope() as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             cursor = connection.execute(
                 "DELETE FROM execution_events_v1 WHERE namespace_id = ?",
@@ -190,7 +208,8 @@ def execution_journal_scope(
     )
     token = _active_scope.set(scope)
     try:
-        yield scope
+        with journal.connection_scope() if isinstance(journal, SqliteExecutionJournal) else nullcontext():
+            yield scope
     finally:
         _active_scope.reset(token)
 

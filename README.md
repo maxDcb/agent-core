@@ -59,8 +59,9 @@ artifact store, LLM budget, context planner, output contract, and run store as
 the ordinary structured runner. The task specification also accepts
 `reasoning_effort` for providers that support it.
 
-The runner synthesizes an initial plan, revises open gaps and next actions
-after each completed tool batch, and critiques the actual final response,
+The runner synthesizes an initial plan, reflects on stagnation by default
+(set `investigation_reflection="every_batch"` to review each completed tool batch),
+and critiques the actual final response,
 including the provider's JSON contract output when one is required.
 These supervisory calls consume the same LLM budget and appear in run call
 telemetry. Their compact state is saved in the structured checkpoint and
@@ -386,6 +387,7 @@ spec = StructuredTaskSpec(
     ),
 )
 
+from pathlib import Path
 from agent_core import AgentRunService, JsonFileRunStore, RunContext
 
 service = AgentRunService(
@@ -393,7 +395,7 @@ service = AgentRunService(
     provider=provider,
     tool_registry=tool_registry,
     policy_engine=policy_engine,
-    run_store=JsonFileRunStore(".agent-core/runs"),
+    run_store=JsonFileRunStore(Path(".agent-core/runs")),
 )
 result = service.execute(
     spec=spec,
@@ -421,6 +423,62 @@ The same pending result can be read after process restart. Repeating
 `resume_pending_tool()` after completion returns the stored result without
 executing the tool again. A tool interrupted before it returned `pending`
 still uses the existing ambiguous-effect recovery path.
+
+## Verify a task and group independent reads
+
+Use `result.verified` as the success criterion for automated consumers. A valid
+schema and a model critique alone cannot certify an answer. Pass an
+`AcceptancePolicy` to `AgentRunService`, `StructuredTaskRunner` or
+`AgentOrchestrator`. The application owns the expected value and validation rules.
+This example assumes a read-only `read_number` tool and a trusted test fixture.
+
+```python
+from agent_core import AcceptancePolicy, AcceptanceResult, StructuredTaskSpec
+
+expected = (17, 23, 31)
+
+def verify_sum(candidate):
+    observed = all(
+        candidate.has_observation("read_number", arguments={"index": i}, content=str(value))
+        for i, value in enumerate(expected)
+    )
+    correct = candidate.content.strip() == str(sum(expected))
+    return AcceptanceResult("accepted" if observed and correct else "rejected")
+
+policy = AcceptancePolicy(verify_sum, required_tools=("read_number",), version="sum-v1")
+tool_registry.register(reader, independent_read=True)
+spec = StructuredTaskSpec(
+    task_id="sum", system_prompt="Return only the integer.", objective="Sum cells 0 to 2.",
+    allowed_tools=["read_number"], max_tool_calls=3,
+    initial_reads=[("read_number", {"index": i}) for i in range(3)],
+)
+service = AgentRunService(
+    settings=settings, provider=provider, tool_registry=tool_registry, policy_engine=policy_engine,
+    run_store=JsonFileRunStore(Path(".agent-core/runs")), acceptance=policy,
+)
+result = service.execute(spec=spec, context=RunContext(namespace_id="cells"))
+if not result.verified:
+    raise RuntimeError(f"Unverified task outcome {result.outcome}")
+```
+
+- `required_tools` checks for successful observations before validation. Check the
+  actual arguments, returned content and optional environment revision in the callback.
+  `candidate.observations` includes failures for diagnostics. `evidence_ids` only
+  lists successful tool observations in the recent window of up to 100 records.
+- Change `version` when validator semantics change. The runtime cannot infer changes
+  inside a callback. Use a new run ID for a different policy, task or conversation options.
+- Register only side-effect-free reads as independent. This hints to the model that
+  it can request several reads in a turn. If all arguments are already known,
+  `initial_reads` deduplicates identical requests and performs the ordered batch before
+  the first actor call. Each request still passes schema, policy, budget and recovery
+  checks. Dependent reads remain model-driven. See [the runnable example](examples/benchmark_scaling.py).
+- The SQLite journal defaults to WAL with full synchronization and one connection
+  per execution scope and thread. Use `SqliteExecutionJournal(path, wal=False)` for a
+  rollback journal. Switch modes while the database is idle.
+- `JsonFileRunStore` keeps compact, immutable history prefixes for long running
+  structured tasks. Read through `load()` or `list()`. Pending and terminal snapshots
+  are self-contained. Set `incremental=False` if older readers need to open active
+  runs. Keep the whole run directory together during backup.
 
 ## Run-Level LLM Budgets
 
@@ -461,6 +519,16 @@ their metadata. Pending conversation state and structured-task checkpoints
 persist the same usage so resume cannot reset a budget. Exact provider token
 usage replaces pre-call estimates when available; otherwise the controller
 retains its conservative estimate.
+
+`result.llm_calls` counts admitted invocations, including failures and memory calls.
+Each record has a sequential `call_id`, a `failed` flag and an optional `journal_call_id`
+matching model events by correlation ID. Rejections before invocation have no call
+record. A provider may publish a completion or simply return it. The runtime
+records it once. Check `result.to_dict()["usage"]["token_usage_complete"]` before
+using exact totals. Missing usage, retries and unmatched budget reservations can
+leave totals unknown. Partial counts remain available in `reported_input_tokens`
+and `reported_output_tokens`. For instrumented transports inspect
+`provider_requests_started` and `provider_token_usage_complete` in the budget metadata.
 
 ## Provider-Window Context Planning
 

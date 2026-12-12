@@ -138,18 +138,20 @@ class ReadRegister:
         return ToolResult(ok=True, content="42", metadata={"environment_revision": "register-v1"})
 
 def verify(candidate):
-    if candidate.content.strip() == "42" and candidate.evidence_ids:
+    if candidate.content.strip() == "42" and candidate.has_observation(
+        "read_register", arguments={}, content="42", environment_revision="register-v1",
+    ):
         return AcceptanceResult("accepted", evidence_ids=candidate.evidence_ids)
     return AcceptanceResult("rejected", ("Read the register and submit its exact value.",))
 
 def run(provider, working_directory: Path, *, investigate=False):
     registry = ToolRegistry()
-    registry.register(ReadRegister())
+    registry.register(ReadRegister(), independent_read=True)
     service = AgentRunService(
         settings=CoreSettings(artifacts_directory=working_directory / "artifacts"),
         provider=provider, tool_registry=registry, policy_engine=PolicyEngine(),
         run_store=JsonFileRunStore(working_directory / "runs"),
-        acceptance=AcceptancePolicy(verify, max_repairs=1),
+        acceptance=AcceptancePolicy(verify, required_tools=("read_register",), max_repairs=1, version="register-v1"),
     )
     context = RunContext(namespace_id="demo")
     spec = StructuredTaskSpec(

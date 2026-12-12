@@ -250,8 +250,8 @@ def has_active_evidence_ledger() -> bool:
     return active_execution_journal() is not None
 
 
-def active_evidence_ids(limit: int = 100) -> tuple[str, ...]:
-    """Return recent unique IDs for the active run, newest revisions first."""
+def active_evidence_records(limit: int = 100) -> tuple[EvidenceRecord, ...]:
+    """Return the latest revision per ID in a bounded window, including failed attempts."""
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1_000:
         raise ValueError("Evidence ID limit must be an integer from 1 to 1000")
     scope = active_execution_journal()
@@ -261,7 +261,36 @@ def active_evidence_ids(limit: int = 100) -> tuple[str, ...]:
         namespace_id=scope.namespace_id, run_id=scope.run_id, kind=_EVIDENCE_EVENT_KIND,
         limit=min(1_000, 4 * limit), newest_first=True,
     )
-    return tuple(dict.fromkeys(event.payload["evidence_id"] for event in events))[:limit]
+    records: dict[str, EvidenceRecord] = {}
+    for event in events:
+        key = event.payload["evidence_id"]
+        if key not in records:
+            records[key] = EvidenceRecord._from_event(event)
+        if len(records) == limit:
+            break
+    return tuple(records.values())
+
+
+def active_evidence_ids(limit: int = 100) -> tuple[str, ...]:
+    return tuple(record.evidence_id for record in active_evidence_records(limit))
+
+
+def local_tool_observation(
+    *, namespace_id: str, run_id: str, tool_name: str, tool_call_id: str, operation_id: str,
+    status: str, content: str, arguments: dict[str, Any], artifact_id: str | None,
+    scope_fingerprint: str, environment_revision: str | None,
+) -> dict[str, Any]:
+    """Preserve digest-only proof in a standalone runner's checkpoint without requiring SQLite."""
+    from agent_core.types import utc_now_iso
+
+    identity = [namespace_id, run_id, "tool_observation", tool_name, operation_id]
+    return {
+        "evidence_id": "ev_" + _digest(_json(identity)), "recorded_at": utc_now_iso(),
+        "kind": "tool_observation", "source": tool_name, "source_id": operation_id,
+        "tool_call_id": tool_call_id, "status": status, "artifact_id": artifact_id,
+        "arguments_sha256": _digest(_json(arguments)), "content_sha256": _digest(content),
+        "scope_fingerprint": scope_fingerprint, "environment_revision": environment_revision,
+    }
 
 
 def record_tool_evidence(

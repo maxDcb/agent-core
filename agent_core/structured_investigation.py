@@ -358,7 +358,6 @@ class StructuredInvestigationRunner(StructuredTaskRunner):
             provider=self.provider, model=model, category="supervisor",
             on_reserved=lambda: self._emit_checkpoint(checkpoint, on_checkpoint),
         )
-        self._record_llm_call(checkpoint=checkpoint, completion=completion, purpose=purpose)
         self._emit_checkpoint(checkpoint, on_checkpoint)
         value = json.loads(completion.content)
         if not isinstance(value, dict):

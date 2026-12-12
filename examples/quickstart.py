@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from agent_core import (
+    AcceptancePolicy,
+    AcceptanceResult,
     CoreSettings,
     ExecutionContext,
     RunContext,
@@ -319,6 +321,10 @@ def _run_json_schema_check(provider: BaseLLMProvider, *, model: str) -> bool:
 
 def _run_structured_task_check(settings: CoreSettings, provider: BaseLLMProvider) -> bool:
     runner = StructuredTaskRunner(
+        acceptance=AcceptancePolicy(
+            lambda c: AcceptanceResult("accepted" if c.output == {"ok": True, "component": "structured_task"} else "rejected"),
+            max_repairs=0, version="compat-v1",
+        ),
         settings=settings,
         provider=provider,
         tool_registry=ToolRegistry(),
@@ -350,8 +356,7 @@ def _run_structured_task_check(settings: CoreSettings, provider: BaseLLMProvider
             settings=settings,
         ),
     )
-    output = result.output or {}
-    output_matches = result.ok and output.get("ok") is True and output.get("component") == "structured_task"
+    output_matches = result.verified
     detail = result.failure_reason or f"output={result.output}"
     return _print_check("StructuredTaskRunner final output", output_matches, detail)
 
