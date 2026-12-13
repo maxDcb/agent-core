@@ -562,6 +562,25 @@ def active_llm_budget_controller() -> LLMBudgetController | None:
     return _ACTIVE_LLM_BUDGET.get()
 
 
+def can_spend_call(*, reserve: int = 0, input_tokens: int = 1) -> bool:
+    """Check optional work without creating a failed reservation or spending the last call."""
+    controller = active_llm_budget_controller()
+    if controller is None or controller.budget.mode != "enforce":
+        return True
+    usage, budget = controller.usage, controller.budget
+    return not usage.exhausted_dimension and all(
+        limit is None or used < limit
+        for used, limit in (
+            (usage.calls_started + reserve, budget.max_calls),
+            (usage.provider_requests_started + reserve, budget.max_provider_requests),
+            (usage.accounted_input_tokens + input_tokens - 1 + reserve, budget.max_input_tokens),
+            (usage.accounted_output_tokens + reserve, budget.max_output_tokens),
+            (usage.accounted_total_tokens + input_tokens + 2 * reserve, budget.max_total_tokens),
+            (usage.duration_seconds, budget.max_duration_seconds),
+        )
+    )
+
+
 @contextmanager
 def provider_deadline_scope(deadline_monotonic: float | None) -> Iterator[None]:
     current = _PROVIDER_DEADLINE.get()

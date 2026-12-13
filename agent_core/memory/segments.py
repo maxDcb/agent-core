@@ -25,6 +25,28 @@ def _digest(chunk: object) -> str:
     return sha256(json.dumps(chunk, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
+def write_batch(
+    directory: Path, key: str, items: list[Any], write: Callable[[Path, object], None],
+) -> str:
+    batch = {"session_chunk": key, "items": items}
+    digest = _digest(batch)
+    path = directory / f"{digest}.json"
+    if not path.exists():
+        write(path, batch)
+    return digest
+
+
+def read_batch(directory: Path, key: str, digest: str) -> list[Any]:
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError("Invalid session segment reference")
+    batch = json.loads((directory / f"{digest}.json").read_bytes())
+    if (not isinstance(batch, dict) or batch.get("session_chunk") != key
+            or _digest(batch) != digest or not isinstance(batch.get("items"), list)
+            or len(batch["items"]) != BATCH):
+        raise ValueError("Session segment integrity check failed")
+    return list(batch["items"])
+
+
 def write_segments(
     directory: Path, state: dict[str, Any], write: Callable[[Path, object], None],
 ) -> dict[str, Any]:
@@ -39,12 +61,7 @@ def write_segments(
         end = len(items) - len(items) % BATCH
         hashes = []
         for start in range(0, end, BATCH):
-            batch = {"session_chunk": key, "items": items[start:start + BATCH]}
-            digest = _digest(batch)
-            path = directory / f"{digest}.json"
-            if not path.exists():
-                write(path, batch)
-            hashes.append(digest)
+            hashes.append(write_batch(directory, key, items[start:start + BATCH], write))
         owner[key] = items[end:]
         manifest[key] = hashes
     if manifest:
@@ -75,12 +92,5 @@ def read_segments(directory: Path, head: dict[str, Any]) -> None:
             raise ValueError("Invalid session stream")
         full = []
         for digest in hashes:
-            if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
-                raise ValueError("Invalid session segment reference")
-            batch = json.loads((directory / f"{digest}.json").read_bytes())
-            if (not isinstance(batch, dict) or batch.get("session_chunk") != key
-                    or _digest(batch) != digest or not isinstance(batch.get("items"), list)
-                    or len(batch["items"]) != BATCH):
-                raise ValueError("Session segment integrity check failed")
-            full.extend(batch["items"])
+            full.extend(read_batch(directory, key, digest))
         streams[key][key] = full + tail

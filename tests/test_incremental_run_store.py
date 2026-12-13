@@ -89,7 +89,7 @@ def test_failed_head_replacement_keeps_previous_generation_recoverable(tmp_path,
     assert len(list(tmp_path.rglob("history-*.json"))) == 1
 
 
-def test_task_facts_reuse_prefix_until_validation_without_mutating_live_state(tmp_path):
+def test_task_fact_pages_are_shared_until_changed_and_survive_terminal_save(tmp_path):
     store = JsonFileRunStore(tmp_path)
     state = running_state()
     payload = state.checkpoint.payload
@@ -99,21 +99,52 @@ def test_task_facts_reuse_prefix_until_validation_without_mutating_live_state(tm
     with store.acquire_execution(**IDS):
         store.save(state)
         head = next(tmp_path.rglob("state.json"))
-        prefix = next(tmp_path.rglob("history-*.json"))
-        assert json.loads(head.read_bytes())["state_v1"]["checkpoint"]["payload"]["task_memory"]["facts"] == {}
+        directory = head.parent.parent / "facts"
+        def pages():
+            return json.loads(head.read_bytes())["checkpoint"]["payload"]["task_memory"]["fact_pages_v1"]["pages"]
+
+        original = pages()
+        assert len(original) == 2
         assert len(payload["task_memory"]["facts"]) == 32
         payload["messages"].append({"content": "observed"})
         store.save(state)
-        assert next(tmp_path.rglob("history-*.json")) == prefix
+        assert pages() == original
         assert store.load(**IDS).to_dict() == state.to_dict()
         facts["1"]["value"] = "corrected"
         store.save(state)
-        assert not prefix.exists()
+        assert pages()[0] != original[0] and pages()[1] == original[1]
         assert store.load(**IDS).to_dict() == state.to_dict()
         state.transition("completed")
         store.save(state)
         assert not list(tmp_path.rglob("history-*.json"))
-        assert json.loads(head.read_bytes()) == state.to_dict()
+        assert len(list(directory.glob("*.json"))) == 3
+        assert JsonFileRunStore(tmp_path).load(**IDS).to_dict() == state.to_dict()
+        page = directory / f"{pages()[0]}.json"
+        page.write_text("{}", encoding="utf-8")
+        with pytest.raises(ValueError, match="corrupt task fact page"):
+            store.load(**IDS)
+
+
+@pytest.mark.parametrize("corruption", ["order", "tail", "missing"])
+def test_paged_state_validates_the_entire_map_on_load(tmp_path, corruption):
+    store = JsonFileRunStore(tmp_path)
+    state = running_state()
+    facts = {str(i): {"value": str(i)} for i in range(33)}
+    state.checkpoint.payload["task_memory"] = {"facts": facts}
+    store.create(state)
+    assert store.load(**IDS).to_dict() == state.to_dict()
+    head = next(tmp_path.rglob("state.json"))
+    content = json.loads(head.read_bytes())
+    manifest = content["checkpoint"]["payload"]["task_memory"]["fact_pages_v1"]
+    if corruption == "order":
+        manifest["pages"].reverse()
+    elif corruption == "tail":
+        manifest["tail"][0][1]["value"] = "changed"
+    else:
+        manifest["pages"].pop()
+    head.write_text(json.dumps(content), encoding="utf-8")
+    with pytest.raises(ValueError, match="Incomplete task fact map"):
+        JsonFileRunStore(tmp_path).load(**IDS)
 
 
 @pytest.mark.parametrize("wal", [False, True])

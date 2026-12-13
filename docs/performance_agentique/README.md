@@ -4,6 +4,8 @@
 
 Les travaux sur la mémoire couvrent les [conversations](memoire-implementation.md) et les [tâches structurées autonomes](memoire-taches.md).
 
+Le [bilan des améliorations P1 et P2](resolution-apres.md) compare les deux parcours avec le même validateur, sur Azure et hors ligne.
+
 **Audit du 12 décembre 2026** · Windows · Python 3.12.16 · `main` · `f52ca373dcab1cca3c0100cf583730f567da6165` · version alpha
 
 ## Décision pour les projets IA

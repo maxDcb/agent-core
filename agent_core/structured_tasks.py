@@ -17,6 +17,7 @@ from agent_core.context_planner import (
     LLMContextPolicy,
     LLMContextUsage,
     active_llm_context_planner,
+    intermediate_output_limit,
     llm_context_scope,
 )
 from agent_core.context_projection import (
@@ -65,6 +66,7 @@ from agent_core.output_contracts import (
     parse_json_object,
 )
 from agent_core.policy_engine import PolicyEngine
+from agent_core.progress import ReflectionMode, validate_reflection
 from agent_core.run_context import RunContext
 from agent_core.settings import CoreSettings
 from agent_core.structured_synthesizer import StructuredSynthesizer
@@ -256,7 +258,7 @@ class StructuredTaskSpec:
     metadata: dict[str, Any] = field(default_factory=dict)
     deadline_seconds: float | None = None
     max_schema_repairs: int = 1
-    investigation_reflection: Literal["on_stagnation", "every_batch", "disabled"] = "on_stagnation"
+    investigation_reflection: ReflectionMode = "on_stagnation"
     investigation_plan: bool = True
     investigation_review: bool = True
     initial_reads: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
@@ -292,8 +294,7 @@ class StructuredTaskSpec:
             raise ValueError("deadline_seconds must be positive and finite")
         if isinstance(self.max_schema_repairs, bool) or not isinstance(self.max_schema_repairs, int) or self.max_schema_repairs < 0:
             raise ValueError("max_schema_repairs must be a nonnegative integer")
-        if self.investigation_reflection not in {"on_stagnation", "every_batch", "disabled"}:
-            raise ValueError("Unsupported investigation_reflection")
+        validate_reflection(self.investigation_reflection)
         if not isinstance(self.investigation_plan, bool) or not isinstance(self.investigation_review, bool):
             raise ValueError("investigation_plan and investigation_review must be booleans")
         unique: dict[tuple[str, str], dict[str, Any]] = {}
@@ -509,7 +510,7 @@ class StructuredTaskCheckpoint:
     def to_dict(self) -> dict[str, Any]:
         return {
             "schema_version": 8 if self.task_memory is not None else 7,
-            **({"task_memory": asdict(self.task_memory)} if self.task_memory is not None else {}),
+            **({"task_memory": self.task_memory.to_dict()} if self.task_memory is not None else {}),
             "spec_fingerprint": self.spec_fingerprint,
             "phase": self.phase,
             "messages": [message_to_persistence_dict(message) for message in self.messages],
@@ -1696,13 +1697,12 @@ class StructuredTaskRunner:
         spec: StructuredTaskSpec,
         final_output: bool,
     ) -> LLMCallOptions:
+        limit = _clean_optional_positive_int(self.settings.llm_max_output_tokens)
         return LLMCallOptions(
             reasoning_effort=spec.reasoning_effort,
             response_format=_response_format_for_spec(spec, final_output=final_output),
             response_format_fallback=None,
-            max_output_tokens=_clean_optional_positive_int(self.settings.llm_max_output_tokens)
-            if final_output
-            else None,
+            max_output_tokens=limit if final_output else intermediate_output_limit(limit),
             metadata={
                 "structured_task_id": spec.task_id,
                 "llm_call_purpose": "structured_direct" if final_output else "structured_tool_loop",

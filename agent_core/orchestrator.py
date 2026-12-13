@@ -70,7 +70,14 @@ from agent_core.memory.derivation import (
     derive_reflection_memory,
     derive_tool_exchange_memory,
 )
-from agent_core.memory.facts import local_memory_reason, memory_answer, same_context, turn_metadata, usable_outcome
+from agent_core.memory.facts import (
+    memory_answer,
+    same_context,
+    synthesis_route,
+    turn_metadata,
+    turn_revision,
+    usable_outcome,
+)
 from agent_core.memory.journal import TurnMemory, build_fallback_turn_memory
 from agent_core.memory.thread_state import (
     ThreadState,
@@ -402,15 +409,17 @@ class AgentOrchestrator:
         view = thread_state.session_view
         previous = next((block for block in reversed(thread_state.context_blocks)
                          if block.kind == "conversation_turn" and block.metadata.get("turn_index") == view.through_turn_index), None)
-        previous_handoff = view.content
+        invalidated, conflict = turn_revision(conversation_block, thread_state.context_blocks)
+        previous_handoff = "" if invalidated else view.content
         if previous and not same_context(
             previous.metadata.get("validation", {}), validation.get("scope", ""),
             validation.get("environment_revision"), validation.get("policy_fingerprint"),
         ):
             previous_handoff = ""
 
-        local_reason = local_memory_reason(
-            conversation_block, blocks=thread_state.context_blocks, mode=self.settings.memory_synthesis,
+        local_reason = synthesis_route(
+            validation, conflict=conflict, changed=bool(conversation_block.metadata.get("memory_updates")),
+            mode=self.settings.memory_synthesis,
             action=self._memory_options.get().memory_action, user_intent=user_intent,
             simple=len(exchanges) == 1 and not controller_state,
         )
@@ -1238,6 +1247,7 @@ class AgentOrchestrator:
     ) -> InvestigationController:
         return InvestigationController(
             settings=self.settings,
+            independent_validation=self.acceptance is not None and self.acceptance.strength != "model",
             structured_synthesizer=self.structured_synthesizer,
             call_model_once=self._call_model_once,
             call_final_model_once=self._call_final_model_once,

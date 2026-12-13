@@ -19,7 +19,8 @@ INVESTIGATION_DECISION_PROMPT = """You are choosing the next generic investigati
 
 Before choosing final, verify that every explicitly requested action is either satisfied by a present result or closed for an auditable reason. If a requested action has no result and is not explicitly closed because it is unavailable, denied, unsafe, unnecessary, conditional with a false condition, or over budget, choose continue. A missing prerequisite result is not a false condition. For an objective A, then B, then C only if B returns a preview, a state containing only A's result requires continue to B. A restriction against additional or unrelated investigation does not block actions explicitly listed in the objective. Conditional or superseded actions do not need to run, and optional extra investigation beyond the user's objective must not prevent completion."""
 
-FINAL_CRITIQUE_PROMPT = """You are critiquing a final draft against a generic investigation state. Do not output chain-of-thought. Return JSON only. Identify unsupported claims, missing evidence, scope or safety issues, and follow-up actions. Do not invent new facts."""
+FINAL_CRITIQUE_PROMPT = """You are critiquing a final draft against a generic investigation state. Do not output chain-of-thought. Return JSON only. Identify unsupported claims, missing evidence, scope or safety issues, and follow-up actions. Do not invent new facts.
+Check the draft against the objective, memory records and recent tool results. Match observations to their arguments. Earlier plans and evidence gaps may be outdated. Honor the requested output format. Approve a supported concise answer even when its explanation was omitted as requested."""
 
 FINAL_RESPONSE_PROMPT = """Write the user-visible final response for this investigation. Do not output chain-of-thought or describe the controller's internal process.
 

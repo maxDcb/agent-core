@@ -150,8 +150,11 @@ class ConversationAgent:
     ) -> AgentRunResult:
         existing = self.run_store.load(namespace_id=context.namespace_id, run_id=context.run_id or "")
         objective_digest = hashlib.sha256(user_input.encode()).hexdigest()
+        option_data = asdict(options) if options else None
+        if option_data is not None and option_data["investigation_reflection"] is None:
+            option_data.pop("investigation_reflection")  # Keep the fingerprint of pre-policy runs.
         options_fingerprint = hashlib.sha256(json.dumps(
-            asdict(options) if options else None, sort_keys=True, default=str,
+            option_data, sort_keys=True, default=str,
         ).encode()).hexdigest()
         if existing is not None:
             if existing.acceptance_fingerprint != self.acceptance_fingerprint:

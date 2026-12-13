@@ -42,9 +42,21 @@ Inspect `service.get(namespace_id=..., run_id=...).checkpoint.payload["task_memo
 for the reduced snapshot and current changes. The raw run remains the audit
 source. Schema 8 stores task memory. Schemas 6 and 7 remain resumable.
 On continuation, the service can recover a bound schema 7 candidate and
-its verified updates. Unlabelled legacy history is omitted. The incremental
-JSON run store includes large fact maps in its immutable history prefix
-while running and writes self-contained pending and terminal snapshots.
+its verified updates. Unlabelled legacy history is omitted.
+
+The incremental JSON store writes complete pages of 16 facts once per
+namespace in `facts/`. Each run holds an ordered manifest and the remaining
+records. Loading validates the page hashes, count and digest of the complete
+map. A child can outlive its parent. Keep the whole namespace together for
+backup, including pending and terminal states. Shared pages have no automatic
+garbage collection. A reader from before this change cannot reconstruct a
+paged state. Use `incremental=False` for new self-contained writes. This flag
+does not convert existing files. The current reader also handles inline maps
+and legacy history prefixes.
+
+Each running task caches its selected records for the current objective,
+instruction, target, constraints, context and retrieval limits. A commit
+invalidates the cache. Recovery and continuation build a fresh projection.
 
 ### Synthesis and recovery
 
@@ -101,7 +113,7 @@ Use `MemoryUpdate` from `agent_core.conversation` with
 An application declares explicit user input. An independent validator can
 return `AcceptanceResult("accepted", memory_updates=(update,))`. The latter
 updates are recorded only for verified success. The types `fact`,
-`constraint` and `task` share a key space within a thread.
+`constraint`, `decision` and `task` share a key space within a thread.
 
 | Action | Effect |
 |---|---|
@@ -116,11 +128,20 @@ and `application_context["environment_revision"]`. Verified records also
 require the same policy fingerprint. Change the policy version when its
 semantics change. Legacy messages without scope metadata remain readable.
 
-Records are pinned by default. Set `pinned=False` for on-demand records.
-Exact keys and word matches rank first, followed by pinned records and
-recency. The projection includes up to `memory_retrieval_limit` records
-(default 12) within `memory_retrieval_chars` (default 4,000 characters).
-The selector skips whole records that would exceed either bound. Store at
+Corrections, conflicts and revocations invalidate older summaries and can
+exclude the earlier raw history from the next model context. Store unrelated
+facts and decisions that must survive this boundary explicitly. Dropping
+validator records also drops superseded values for those keys.
+
+Active constraints always come first, even with `pinned=False`. If they
+cannot all fit, projection raises `ValueError` before model dispatch. Both
+run APIs return a failed result with the explanation in `result.error.detail`. Allow
+space for the header and serialized records within `memory_retrieval_limit`
+(default 12) and `memory_retrieval_chars` (default 4,000 characters).
+The other records compete for the remaining space. Exact keys and word
+matches rank first among them. Ties favor conflicts and revocations,
+corrections, tasks and decisions, pinned records, then recency. Records
+are pinned by default. Set `pinned=False` for on-demand facts. Store at
 most 32 updates per source per turn with distinct keys and values up to 1,024
 characters. Supply these explicitly from the application or its validator.
 Free text alone does not populate this ledger.

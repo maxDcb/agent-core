@@ -270,8 +270,7 @@ the configured memory model.
 Applications can preserve facts, constraints and open tasks across compaction.
 
 ```python
-from agent_core import RunOptions
-from agent_core.conversation import MemoryUpdate
+from agent_core import MemoryUpdate, RunOptions
 
 options = RunOptions.direct(memory_updates=(
     MemoryUpdate("participants", "32", action="correct"),
@@ -279,7 +278,9 @@ options = RunOptions.direct(memory_updates=(
 ))
 ```
 
-Pass these options to `ConversationAgent.execute_turn`. Only declare values
+Pass these options to `ConversationAgent.execute_turn`. Active constraints
+must all fit within `memory_retrieval_limit` and `memory_retrieval_chars`.
+Both runtimes fail before dispatch if they cannot fit. Only declare values
 supplied by the user. For independently verified values, return updates from
 the validator in `AcceptanceResult`. See [memory and storage](docs/memory_and_artifacts.md)
 for conflict resolution, token limits, deferred synthesis and segmented backups.
@@ -337,7 +338,15 @@ stops, a dedicated no-tool model call renders the user-visible answer as natural
 text from the original request, candidate draft, and auditable state. Empty,
 tool-calling, raw-JSON, or failed final responses fall back to the bounded
 deterministic state renderer so the conversation still completes. The result
-metadata reports `final_response_origin` as `model` or `fallback`.
+metadata reports `final_response_origin` as `model`, `fallback` or `draft`.
+An independent validator can certify a complete draft when rendering is
+unavailable. Check `result.verified` before using the answer automatically.
+
+Both APIs accept [`investigation_reflection`](docs/investigation_modes.md).
+With independent acceptance, supervised conversations use `adaptive` by
+default. Tool failures or repeated evidence can trigger reflection. Without
+independent acceptance, conversation keeps `every_batch`. Structured tasks
+default to `on_stagnation`.
 
 Planning, reflection, decision and critique phases use internal JSON synthesis.
 If a caller needs a structured final answer, pass
@@ -517,10 +526,10 @@ if not result.verified:
 - The SQLite journal defaults to WAL with full synchronization and one connection
   per execution scope and thread. Use `SqliteExecutionJournal(path, wal=False)` for a
   rollback journal. Switch modes while the database is idle.
-- `JsonFileRunStore` keeps compact, immutable history prefixes for long running
-  structured tasks. Read through `load()` or `list()`. Pending and terminal snapshots
-  are self-contained. Set `incremental=False` if older readers need to open active
-  runs. Keep the whole run directory together during backup.
+- `JsonFileRunStore` shares immutable pages of 16 facts across structured runs
+  in the same namespace, including pending and terminal runs. Read through
+  `load()` or `list()`. Back up the entire namespace including `facts/`.
+  Use `incremental=False` for new writes that need self-contained snapshots.
 
 ## Run-Level LLM Budgets
 

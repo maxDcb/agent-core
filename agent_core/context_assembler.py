@@ -7,7 +7,7 @@ from agent_core.execution_context import ExecutionContext
 from agent_core.llm.base import LLMMessage
 from agent_core.logging_utils import get_logger, safe_preview
 from agent_core.memory.context_block import ContextBlock, estimate_token_count
-from agent_core.memory.facts import MemoryUpdate, retrieve, same_context
+from agent_core.memory.facts import MemoryUpdate, current_facts, projected_blocks, same_context
 from agent_core.memory.history_compactor import CompactionPolicy, HistoryCompactor
 from agent_core.memory.thread_state import render_context_blocks_to_messages
 from agent_core.run_context import RunContext
@@ -85,10 +85,14 @@ class ContextAssembler:
                     visible.append(block)
                 elif block.metadata.get("turn_index") == session_view.through_turn_index:
                     include_view = False
+            facts, barrier = current_facts(blocks, scope=scope, revision=revision, pending=updates, policy=policy)
+            if barrier >= 0:
+                # Earlier prose can still repeat a corrected or withdrawn fact.
+                include_view = include_view and session_view.through_turn_index >= barrier
+                visible = [block for block in visible if block.metadata.get("turn_index", -1) >= barrier]
             thread_state.context_blocks = visible
-            injected_blocks.extend(retrieve(
-                blocks, query=user_input, scope=scope,
-                revision=revision, pending=updates, policy=policy,
+            injected_blocks.extend(projected_blocks(
+                facts, query=user_input,
                 limit=self.settings.memory_retrieval_limit, max_chars=self.settings.memory_retrieval_chars,
             ))
         if include_view:

@@ -153,8 +153,10 @@ def test_reduction_is_branch_local_ranked_and_bounded(tmp_path):
     engine.execute(spec=SPEC, context=CONTEXT, run_id="unrelated")
     assert not records(actor.requests[-1])
     engine.settings.memory_retrieval_chars = 20
-    follow(engine, "one", "tiny")
-    assert not records(actor.requests[-1])
+    calls = len(actor.requests)
+    with pytest.raises(ValueError, match="Active constraints"):
+        follow(engine, "one", "tiny")
+    assert len(actor.requests) == calls
 
 
 def test_policy_revision_and_effective_scope_filter_records_and_prose(tmp_path):

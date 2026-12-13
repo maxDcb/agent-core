@@ -8,6 +8,7 @@ from agent_core.context_planner import LLMContextPolicy
 from agent_core.llm_budget import LLMBudget
 from agent_core.memory.facts import MemoryUpdate, normalize_updates
 from agent_core.output_contracts import FinalOutputMode, StructuredOutputContract
+from agent_core.progress import ReflectionMode, validate_reflection
 from agent_core.tool_artifacts import ToolArtifactPolicy
 
 AgentRunMode: TypeAlias = Literal["direct", "investigate", "deep_investigate"]
@@ -34,8 +35,11 @@ class RunOptions:
     deadline_seconds: float | None = None
     memory_updates: tuple[MemoryUpdate, ...] = ()
     memory_action: Literal["auto", "local", "synthesize"] = "auto"
+    investigation_reflection: ReflectionMode | None = None
 
     def __post_init__(self) -> None:
+        if self.investigation_reflection is not None:
+            validate_reflection(self.investigation_reflection)
         self.memory_updates = normalize_updates(self.memory_updates)
         if self.memory_action not in ("auto", "local", "synthesize"):
             raise ValueError("Invalid memory_action")

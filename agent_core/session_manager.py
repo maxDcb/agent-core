@@ -15,7 +15,7 @@ from agent_core.memory.derivation import (
     derive_final_response_memory,
     derive_tool_exchange_memory,
 )
-from agent_core.memory.facts import memory_answer, same_context
+from agent_core.memory.facts import memory_answer, same_context, turn_revision
 from agent_core.memory.history_compactor import CompactionPolicy, HistoryCompactor
 from agent_core.memory.journal import (
     ExchangeMemory,
@@ -380,7 +380,8 @@ class SessionManager:
             if block.kind == "conversation_turn" and isinstance(block.metadata.get("turn_index"), int)
         ]
         statuses = {block.metadata["turn_index"]: block.metadata.get("validation", {}) for block in conversation_blocks}
-        for block in sorted(conversation_blocks, key=lambda item: int(item.metadata["turn_index"])):
+        conversation_blocks.sort(key=lambda item: int(item.metadata["turn_index"]))
+        for position, block in enumerate(conversation_blocks):
             turn_index = int(block.metadata["turn_index"])
             final_memory_id = f"turn-{turn_index:04d}-final-response"
             if final_memory_id in exchange_ids and turn_index in committed_turns:
@@ -411,7 +412,8 @@ class SessionManager:
             exchanges = journal.exchanges_for_turn(turn_index)
             prior = max((index for index in committed_turns if index < turn_index), default=-1)
             previous_handoff = ""
-            if same_context(statuses.get(prior, {}), validation.get("scope", ""),
+            invalidated, _ = turn_revision(block, conversation_blocks[:position + 1])
+            if not invalidated and same_context(statuses.get(prior, {}), validation.get("scope", ""),
                             validation.get("environment_revision"), validation.get("policy_fingerprint")):
                 if journal.session_view and journal.session_view.through_turn_index == prior:
                     previous_handoff = journal.session_view.content

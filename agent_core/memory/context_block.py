@@ -128,7 +128,10 @@ class ContextBlock:
             return []
         return [LLMMessage(
             role="assistant", semantic_role="runtime_guidance",
-            metadata={"context_handoff": True} if self.metadata.get("context_handoff") else {},
+            metadata={
+                **({"context_handoff": True} if self.metadata.get("context_handoff") else {}),
+                **({"active_records": True} if self.block_id == "active-facts" else {}),
+            },
             content=("Derived historical context. Check material claims against their source evidence.\n\n" + system_text),
         )]
 

@@ -518,3 +518,11 @@ def llm_context_scope(planner: LLMContextPlanner | None) -> Iterator[LLMContextP
 
 def active_llm_context_planner() -> LLMContextPlanner | None:
     return _ACTIVE_LLM_CONTEXT_PLANNER.get()
+
+
+def intermediate_output_limit(configured: int | None) -> int | None:
+    """Keep the original context allowance when limiting an intermediate request."""
+    planner = active_llm_context_planner()
+    if configured is not None and planner is not None and planner.policy.mode == "enforce":
+        return min(configured, planner.policy.reserved_output_tokens)
+    return configured

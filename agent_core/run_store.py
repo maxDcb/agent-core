@@ -12,6 +12,7 @@ from threading import Lock, local
 from typing import Any, BinaryIO, Protocol
 from weakref import WeakValueDictionary
 
+from agent_core.memory.segments import BATCH, read_batch, write_batch
 from agent_core.run_models import AgentRunState
 
 
@@ -35,6 +36,8 @@ class _Snapshot:
     digest: str | None = None
     lengths: dict[str, int] | None = None
     cleanup: bool = True
+    fact_digest: bytes | None = None
+    fact_pages: tuple[str, ...] = ()
 
 
 class RunStore(Protocol):
@@ -65,11 +68,16 @@ class JsonFileRunStore:
             if existing is not None and existing.to_dict() == state.to_dict():
                 return
             raise FileExistsError(f"Run already exists: {state.run_id}")
-        self._atomic_write(path, state.to_dict())
+        payload = state.to_dict()
+        if self.incremental and state.checkpoint is not None and state.checkpoint.kind == "structured_task":
+            self._pack_facts(path, payload["checkpoint"]["payload"])
+        self._atomic_write(path, payload)
 
     def save(self, state: AgentRunState) -> None:
         path = self._run_path(namespace_id=state.context.namespace_id, run_id=state.run_id)
         payload = state.to_dict()
+        if self.incremental and state.checkpoint is not None and state.checkpoint.kind == "structured_task":
+            self._pack_facts(path, payload["checkpoint"]["payload"])
         snapshot: _Snapshot | None = getattr(self._local, "snapshots", {}).get(path)
         if snapshot is None:
             self._atomic_write(path, payload)
@@ -91,6 +99,59 @@ class JsonFileRunStore:
                     with suppress(OSError):
                         orphan.unlink()
 
+    def _pack_facts(self, path: Path, checkpoint: dict[str, Any]) -> None:
+        # A child references immutable pages directly, never a mutable or deletable parent.
+        memory = checkpoint.get("task_memory")
+        if not isinstance(memory, dict):
+            return
+        facts = memory.get("facts")
+        if not isinstance(facts, dict) or len(facts) < BATCH:
+            return
+        items = list(facts.items())
+        end = len(items) - len(items) % BATCH
+        snapshot: _Snapshot | None = getattr(self._local, "snapshots", {}).get(path)
+        digest = hashlib.sha256(_encode(facts)).digest()
+        if snapshot is not None and digest == snapshot.fact_digest:
+            refs = snapshot.fact_pages
+        else:
+            refs = tuple(
+                write_batch(path.parent.parent / "facts", "task_facts", items[start:start + BATCH], self._atomic_write)
+                for start in range(0, end, BATCH)
+            )
+            if snapshot is not None:
+                snapshot.fact_digest = digest
+                snapshot.fact_pages = refs
+        packed = dict(memory)
+        del packed["facts"]
+        packed["fact_pages_v1"] = {
+            "pages": refs, "tail": items[end:], "count": len(items), "sha256": digest.hex(),
+        }
+        checkpoint["task_memory"] = packed
+
+    @staticmethod
+    def _unpack_facts(path: Path, state: dict[str, Any]) -> None:
+        checkpoint = state.get("checkpoint")
+        if not isinstance(checkpoint, dict) or checkpoint.get("kind") != "structured_task":
+            return
+        memory = checkpoint["payload"].get("task_memory")
+        if not isinstance(memory, dict) or "fact_pages_v1" not in memory:
+            return
+        manifest = memory.pop("fact_pages_v1")
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("pages"), list) or "facts" in memory:
+            raise ValueError("Invalid task fact manifest")
+        items = []
+        try:
+            for ref in manifest["pages"]:
+                items.extend(read_batch(path.parent.parent / "facts", "task_facts", ref))
+            items.extend(manifest["tail"])
+            facts = dict(items)
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Missing or corrupt task fact page") from exc
+        if (len(facts) != manifest.get("count") or len(facts) != len(items)
+                or hashlib.sha256(_encode(facts)).hexdigest() != manifest.get("sha256")):
+            raise ValueError("Incomplete task fact map")
+        memory["facts"] = facts
+
     def _pack_history(
         self, path: Path, state: dict[str, Any], snapshot: _Snapshot,
     ) -> dict[str, Any]:
@@ -98,23 +159,15 @@ class JsonFileRunStore:
         if not all(isinstance(checkpoint.get(key), list) for key in _HISTORY):
             return state
         current = {key: checkpoint[key] for key in _HISTORY}
-        # A long continuation can inherit many keys even before its first tool call.
-        # The map stays stable until validation, so share it with the immutable prefix.
-        memory = checkpoint.get("task_memory")
-        facts = memory.get("facts") if isinstance(memory, dict) else None
-        if isinstance(facts, dict) and len(facts) >= _PREFIX_STEP:
-            current["task_facts"] = facts
         lengths = snapshot.lengths
         if lengths is not None:
             prefix = {key: current[key][:lengths[key]] for key in _HISTORY}
-            if "task_facts" in current:
-                prefix["task_facts"] = current["task_facts"]
             # JSON equality matters here, e.g. Python treats True and 1 as equal.
             if hashlib.sha256(_encode(prefix)).hexdigest() != snapshot.digest:
                 lengths = snapshot.lengths = None
                 snapshot.digest = None
         added = sum(len(current[key]) - (lengths[key] if lengths else 0) for key in _HISTORY)
-        if added >= _PREFIX_STEP or (lengths is None and "task_facts" in current):
+        if added >= _PREFIX_STEP:
             data = _encode(current)
             digest = hashlib.sha256(data).hexdigest()
             self._atomic_write(path.with_name(f"history-{digest}.json"), current)
@@ -125,8 +178,6 @@ class JsonFileRunStore:
         # RunCheckpoint.to_dict() copies the payload mapping. Never edit its lists in place.
         for key in _HISTORY:
             checkpoint[key] = current[key][lengths[key]:]
-        if "task_facts" in current:
-            checkpoint["task_memory"] = {**memory, "facts": {}}
         return {"history_sha256": snapshot.digest, "state_v1": state}
 
     @staticmethod
@@ -135,6 +186,8 @@ class JsonFileRunStore:
             head = path.read_bytes()
             payload = json.loads(head)
             if not isinstance(payload, dict) or "state_v1" not in payload:
+                if isinstance(payload, dict):
+                    JsonFileRunStore._unpack_facts(path, payload)
                 return AgentRunState.from_dict(payload)
             digest = payload.get("history_sha256")
             if not _valid_digest(digest):
@@ -154,6 +207,7 @@ class JsonFileRunStore:
                 checkpoint[key] = base[key] + checkpoint[key]
             if "task_facts" in base:
                 checkpoint["task_memory"]["facts"] = base["task_facts"]
+            JsonFileRunStore._unpack_facts(path, state)
             return AgentRunState.from_dict(state)
 
     def load(self, *, namespace_id: str, run_id: str) -> AgentRunState | None:

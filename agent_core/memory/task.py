@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +16,7 @@ from agent_core.memory.facts import (
     apply_change,
     memory_answer,
     select_records,
+    supersedes_history,
     synthesis_route,
     turn_metadata,
     usable_outcome,
@@ -51,11 +53,21 @@ class TaskMemory:
     validation: dict[str, Any] = field(default_factory=dict)
     memory_updates: list[dict[str, Any]] = field(default_factory=list)
     status: dict[str, Any] = field(default_factory=dict)
+    _projection: tuple[tuple[Any, ...], str] | None = field(default=None, init=False, repr=False, compare=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        # Fact records contain scalars only. Do not copy the query cache into a checkpoint.
+        return {
+            "binding": self.binding.copy(), "turn_index": self.turn_index, "instruction": self.instruction,
+            "facts": {key: record.copy() for key, record in self.facts.items()},
+            "handoff": self.handoff, "summary": self.summary, "validation": deepcopy(self.validation),
+            "memory_updates": [item.copy() for item in self.memory_updates], "status": deepcopy(self.status),
+        }
 
     @classmethod
     def from_dict(cls, payload: object) -> TaskMemory:
         """A missing map or invalid record must not silently erase a correction on resume."""
-        if not isinstance(payload, dict) or any(item.name not in payload for item in fields(cls)):
+        if not isinstance(payload, dict) or any(item.name not in payload for item in fields(cls) if item.init):
             raise ValueError("Incomplete task memory")
         memory = cls(**payload)
         if (
@@ -123,16 +135,17 @@ class TaskMemory:
         return memory
 
     def _supersedes_history(self) -> bool:
-        return any(
-            item["action"] != "set" or self.facts[item["key"]]["state"] == "conflict"
-            for item in self.memory_updates
-        )
+        return any(supersedes_history(item, self.facts) for item in self.memory_updates)
 
     def project(self, spec: StructuredTaskSpec, settings: CoreSettings) -> dict[str, str]:
-        query = "\n".join((spec.objective, self.instruction, spec.target, *spec.constraints, spec.context))
-        records = select_records(
-            self.facts, query=query, limit=settings.memory_retrieval_limit, max_chars=settings.memory_retrieval_chars,
-        )
+        parts = (spec.objective, self.instruction, spec.target, *spec.constraints, spec.context)
+        key = (parts, settings.memory_retrieval_limit, settings.memory_retrieval_chars)
+        if self._projection is None or self._projection[0] != key:
+            self._projection = key, select_records(
+                self.facts, query="\n".join(parts), limit=settings.memory_retrieval_limit,
+                max_chars=settings.memory_retrieval_chars,
+            )
+        records = self._projection[1]
         payload = {}
         if records:
             payload["memory_records"] = records
@@ -143,6 +156,7 @@ class TaskMemory:
         return payload
 
     def _record(self, metadata: dict[str, Any], updates: tuple[MemoryUpdate, ...]) -> None:
+        self._projection = None
         delta = turn_metadata(
             metadata, run_id=self.binding["run_id"], scope=self.binding["scope"],
             revision=self.binding["environment_revision"], policy=self.binding["policy_fingerprint"],
