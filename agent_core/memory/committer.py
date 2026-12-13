@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
+from agent_core.context_planner import active_llm_context_planner
+from agent_core.llm.base import LLMCallOptions
 from agent_core.logging_utils import get_logger
 from agent_core.memory.journal import (
     DEFAULT_MAX_HANDOFF_CHARS,
@@ -11,6 +14,7 @@ from agent_core.memory.journal import (
     ExchangeMemory,
     TurnMemory,
 )
+from agent_core.settings import CoreSettings
 from agent_core.structured_synthesizer import StructuredSynthesisRequest, StructuredSynthesizer
 from agent_core.types import utc_now_iso
 
@@ -113,10 +117,21 @@ class TurnMemorySynthesisInput:
     controller_state: dict[str, Any] | None = None
     domain_payload: dict[str, Any] | None = None
     domain_guidance: str = ""
+    validation: dict[str, Any] | None = None
+    purpose: Literal["turn_memory", "task_memory"] = "turn_memory"
 
 
 class TurnMemoryCommitter:
     """Create one bounded turn record and its replacement operational handoff."""
+
+    @classmethod
+    def from_settings(cls, settings: CoreSettings, synthesizer: StructuredSynthesizer) -> TurnMemoryCommitter:
+        return cls(
+            synthesizer=synthesizer, instructions=settings.turn_memory_synthesis_prompt,
+            max_input_chars=settings.memory_max_turn_input_chars, max_output_tokens=settings.memory_max_output_tokens,
+            reasoning_effort=settings.memory_reasoning_effort, max_handoff_chars=settings.memory_max_handoff_chars,
+            max_turn_summary_chars=settings.memory_max_turn_summary_chars,
+        )
 
     def __init__(
         self,
@@ -124,16 +139,22 @@ class TurnMemoryCommitter:
         synthesizer: StructuredSynthesizer,
         instructions: str = "",
         max_input_chars: int = 64_000,
+        max_output_tokens: int = 1024,
+        reasoning_effort: str | None = None,
         max_handoff_chars: int = DEFAULT_MAX_HANDOFF_CHARS,
         max_turn_summary_chars: int = DEFAULT_MAX_TURN_SUMMARY_CHARS,
     ) -> None:
         self.synthesizer = synthesizer
         self.instructions = instructions.strip() or DEFAULT_TURN_MEMORY_SYNTHESIS_PROMPT
         self.max_input_chars = max_input_chars
+        self.max_output_tokens = max_output_tokens
+        self.reasoning_effort = reasoning_effort
         self.max_handoff_chars = max_handoff_chars
         self.max_turn_summary_chars = max_turn_summary_chars
 
-    def synthesize(self, synthesis_input: TurnMemorySynthesisInput) -> TurnMemory:
+    def synthesize(
+        self, synthesis_input: TurnMemorySynthesisInput, *, on_reserved: Callable[[], None] | None = None,
+    ) -> TurnMemory:
         controller_state = _project_json_mapping(
             synthesis_input.controller_state,
             max_chars=max(512, int(self.max_input_chars * 0.25)),
@@ -168,6 +189,7 @@ class TurnMemoryCommitter:
             "thread_id": synthesis_input.thread_id,
             "turn_index": synthesis_input.turn_index,
             "runtime_context": runtime_context,
+            "validation": synthesis_input.validation or {},
             "previous_handoff": _clip_document(
                 synthesis_input.previous_handoff,
                 self.max_handoff_chars,
@@ -226,13 +248,25 @@ class TurnMemoryCommitter:
                 },
             )
 
+        planner = active_llm_context_planner()
+        limit = self.max_output_tokens
+        if planner and planner.policy.reserved_output_tokens:
+            limit = min(limit, planner.policy.reserved_output_tokens)
         synthesized = self.synthesizer.synthesize(
             request=StructuredSynthesisRequest(
-                target_name="turn_memory",
-                instructions=self.instructions,
+                target_name=synthesis_input.purpose,
+                instructions=self.instructions + (
+                    "\nRespect validation.outcome. Only verified_success passes independent validation. "
+                    "Do not elevate an unverified assistant report to a confirmed fact."
+                ),
+                options=LLMCallOptions(
+                    response_format={"type": "json_object"}, max_output_tokens=limit,
+                    reasoning_effort=self.reasoning_effort,
+                ),
                 output_format=MemorySynthesisResult.create_template().to_dict(),
                 payload=payload,
                 parser=MemorySynthesisResult.from_any,
+                on_reserved=on_reserved,
             )
         )
         if len(synthesized.turn_summary) > self.max_turn_summary_chars:
@@ -289,6 +323,9 @@ class TurnMemoryCommitter:
 
 
 def _project_exchange(memory: ExchangeMemory, *, max_chars: int) -> dict[str, Any]:
+    if memory.kind == "final_response":
+        # The answer is already available in assistant_outcome.
+        return {"memory_id": memory.memory_id, "exchange_index": memory.exchange_index, "kind": memory.kind}
     payload = {
         "memory_id": memory.memory_id,
         "exchange_index": memory.exchange_index,

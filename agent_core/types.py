@@ -122,6 +122,20 @@ class AgentTurnResult:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
+    def verified(self) -> bool:
+        import json
+
+        from agent_core.acceptance import verified_candidate
+
+        if self.is_pending:
+            return False
+        try:
+            output = json.loads(self.content) if self.metadata.get("final_output_mode") == "json_schema" else None
+        except ValueError:
+            return False
+        return verified_candidate(self.metadata, self.content, output)
+
+    @property
     def is_pending(self) -> bool:
         return self.status == "pending_tool_result"
 

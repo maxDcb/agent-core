@@ -46,17 +46,19 @@ specification. `AgentRunService.resume()` continues a non-terminal run from
 that checkpoint. A changed specification is rejected.
 
 `AgentRunService.continue_run()` starts a new, linked structured run after a
-completed run. It keeps the source run terminal and immutable, rebuilds the
-current system, task, and scope prompts, carries forward the source task
-history (excluding stale system messages), and appends the new instruction.
-The new run has its own budget and tool-call counters; historical tool calls
-are context, never pending work to replay. The source and continuation must
-share a namespace, application parent, and execution scope. The caller supplies
-the continuation specification and remains responsible for selecting its tools
-and validating instructions proposed by other agents. Repeating the same
-continuation run id with the same instruction and specification returns its
-stored result; rebinding either is rejected. The full inherited transcript is
-stored, while `LLMContextPolicy` may select a recent suffix for a model call.
+completed run. It rebuilds the system, task and scope prompts, selects
+applicable records and a bounded history from the immediate source, then
+appends the protected new instruction. Each run keeps its own complete
+execution transcript. The source result remains terminal and immutable.
+An optional deferred synthesis can refine its checkpointed handoff.
+
+The new run has its own budget, tool-call counters, repair allowance and
+evidence. The source and continuation share a namespace, application parent,
+thread and execution scope. The caller selects the tools and validates
+instructions proposed by other agents. Repeating the same continuation run
+ID with the same instruction and specification returns its stored result.
+Changing either is rejected. See [autonomous task memory](memory_and_artifacts.md#autonomous-task-memory)
+for the validation, revision and policy filters.
 
 Every successful provider response also contributes a typed `LLMCallRecord`.
 OpenAI, Azure OpenAI and Azure Anthropic usage fields are normalized without

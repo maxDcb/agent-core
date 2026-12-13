@@ -113,18 +113,13 @@ def _render_history_group(group_blocks: list[ContextBlock]) -> list[LLMMessage]:
         fallback.extend(block.to_llm_messages())
 
     rendered: list[LLMMessage] = []
-    if conversation_block is not None:
-        user_message = conversation_block.content.get("user_message")
-        if isinstance(user_message, dict):
-            rendered.append(LLMMessage.from_history_dict(user_message))
+    conversation = conversation_block.to_llm_messages() if conversation_block is not None else []
+    rendered.extend(message for message in conversation if message.role == "user")
 
     for _, _, exchange in sorted(exchanges, key=lambda item: (item[0], item[1])):
         rendered.extend(exchange.to_llm_messages())
 
-    if conversation_block is not None:
-        assistant_message = conversation_block.content.get("assistant_message")
-        if isinstance(assistant_message, dict):
-            rendered.append(LLMMessage.from_history_dict(assistant_message))
+    rendered.extend(message for message in conversation if message.role == "assistant")
 
     rendered.extend(fallback)
     return rendered

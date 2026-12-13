@@ -1,15 +1,89 @@
-# Conversation memory and tool-result artifacts
+# Memory and tool-result artifacts
 
 This document defines the current runtime contracts for incremental conversation
 memory and lossless application-tool results. Conversation memory is optional
 because headless structured tasks do not use sessions. Tool-result artifact
 storage is always enabled for both conversation and structured runs.
 
+## Autonomous task memory
+
+`StructuredTaskRunner` and `StructuredInvestigationRunner` store application
+records, validation and a working note in the structured checkpoint. They
+require no conversation session or thread. Use `MemoryUpdate` from
+`agent_core` with `StructuredTaskSpec.memory_updates`. The actions, limits
+and ranking rules are [shared with conversations](#validation-and-durable-records).
+The specification fingerprint includes the updates and synthesis choice.
+
+### Execution and continuation
+
+1. A new task projects its explicit changes before the first model call.
+   The objective, constraints, selected records and continuation instruction
+   are protected during context reduction. Planning, reflection and critique
+   receive the same records. Pending tools retain this state across restarts.
+2. The checkpoint stores the candidate ID, outcome, verdict, policy fingerprint,
+   evidence references, available revisions and the source of each change.
+   Application input survives rejection. Validator updates require
+   `verified_success`. A model verdict alone cannot certify a record.
+3. `AgentRunService.continue_run()` takes an independent snapshot of the
+   source's latest state per key. A change of environment revision starts
+   with empty memory. A policy change drops validator records, history and
+   handoff. A change of namespace, parent, thread or effective execution
+   scope prevents inheritance. Use an explicit policy version and supply
+   `RunContext.application_context["environment_revision"]` when inputs change.
+4. Replay includes at most the immediate source objective and instruction,
+   complete recent tool batches and the usable final answer. The history
+   selection uses `memory_max_turn_input_chars`. Older runs remain accessible
+   through `continued_from_run_id`. Rejected, partial and inconclusive answers
+   give a warning. Failed repair drafts and feedback stay in the source.
+   Historical observations cannot satisfy a new run's evidence requirements.
+   Provide task context needed again in the new specification or as records.
+
+Inspect `service.get(namespace_id=..., run_id=...).checkpoint.payload["task_memory"]`
+for the reduced snapshot and current changes. The raw run remains the audit
+source. Schema 8 stores task memory. Schemas 6 and 7 remain resumable.
+On continuation, the service can recover a bound schema 7 candidate and
+its verified updates. Unlabelled legacy history is omitted.
+
+The incremental JSON store writes complete pages of 16 facts once per
+namespace in `facts/`. Each run holds an ordered manifest and the remaining
+records. Loading validates the page hashes, count and digest of the complete
+map. A child can outlive its parent. Keep the whole namespace together for
+backup, including pending and terminal states. Shared pages have no automatic
+garbage collection. A reader from before this change cannot reconstruct a
+paged state. Use `incremental=False` for new self-contained writes. This flag
+does not convert existing files. The current reader also handles inline maps
+and legacy history prefixes.
+
+Each running task caches its selected records for the current objective,
+instruction, target, constraints, context and retrieval limits. A commit
+invalidates the cache. Recovery and continuation build a fresh projection.
+
+### Synthesis and recovery
+
+`memory_action="local"` is the task default. `"auto"` follows
+`CoreSettings.memory_synthesis`, and `"synthesize"` requests a model
+handoff even for simple updates. Withheld results stay local. The optional
+`memory_provider` defaults to the actor provider. The `task_memory` call
+uses the [shared input, output and deadline limits](#choosing-a-synthesis-mode).
+It receives the current objective and instruction, previous handoff,
+validation, one copy of the outcome and bounded tool status and reference
+data. The checkpoint already contains a local fallback before dispatch.
+Interrupted synthesis leaves that fallback in place on recovery.
+
+With `CoreSettings.memory_async=True`, the service schedules refinement
+after saving the terminal result and releasing the run lock. Only the
+original job and checkpoint generation can publish. An existing child
+keeps its own snapshot. A restart can lose queued work. The original
+result and its synchronous call totals stay unchanged. Use
+`service.wait_for_memory(timeout=60)` for reports and child costs, and
+`service.close()` at shutdown. A standalone runner without a run store
+performs requested synthesis synchronously.
+
 ## Incremental conversation memory
 
 ### Stored layers
 
-Conversation memory has three persisted layers:
+Conversation memory combines three persisted layers.
 
 1. `ExchangeMemory` is an append-only event for an atomic tool exchange,
    investigation reflection, final response or provider failure. A runtime
@@ -21,13 +95,105 @@ Conversation memory has three persisted layers:
    independent semantic merge and can be rebuilt deterministically from the
    turn journal.
 
-The raw context blocks remain the audit and recovery source. Only the latest
-`SessionView` and a recent suffix of raw history are projected into a later
-prompt; the full exchange and turn journals remain persisted.
+The raw context blocks remain the audit and recovery source. Later prompts
+include the latest applicable view, selected structured records and a suffix
+of recent history.
+
+### Validation and durable records
+
+The conversation block and final exchange carry the outcome, candidate,
+policy, evidence references, available revisions, run ID and timestamp.
+Rejected, failed and inconclusive answers are replaced by a warning during
+replay, archival and recovery. Their raw text remains in the session.
+The normal synthesis input includes validation and just one copy of the
+final answer. Unverified prose carries no authority to write a verified record.
+
+Use `MemoryUpdate` from `agent_core.conversation` with
+`RunOptions.direct(memory_updates=(update,))` or the investigation options.
+An application declares explicit user input. An independent validator can
+return `AcceptanceResult("accepted", memory_updates=(update,))`. The latter
+updates are recorded only for verified success. The types `fact`,
+`constraint`, `decision` and `task` share a key space within a thread.
+
+| Action | Effect |
+|---|---|
+| `set` | Declare a value. A different value on an active key causes a conflict and withholds both values. |
+| `correct` | Replace a value or resolve a conflict. |
+| `revoke` | Retire the value. Omit the value argument. |
+
+The ordered blocks retain prior values for audit. Revocation changes active
+state and does not erase historical messages. Use a separate namespace for
+each project. The reader filters by namespace, thread, effective permissions
+and `application_context["environment_revision"]`. Verified records also
+require the same policy fingerprint. Change the policy version when its
+semantics change. Legacy messages without scope metadata remain readable.
+
+Corrections, conflicts and revocations invalidate older summaries and can
+exclude the earlier raw history from the next model context. Store unrelated
+facts and decisions that must survive this boundary explicitly. Dropping
+validator records also drops superseded values for those keys.
+
+Active constraints always come first, even with `pinned=False`. If they
+cannot all fit, projection raises `ValueError` before model dispatch. Both
+run APIs return a failed result with the explanation in `result.error.detail`. Allow
+space for the header and serialized records within `memory_retrieval_limit`
+(default 12) and `memory_retrieval_chars` (default 4,000 characters).
+The other records compete for the remaining space. Exact keys and word
+matches rank first among them. Ties favor conflicts and revocations,
+corrections, tasks and decisions, pinned records, then recency. Records
+are pinned by default. Set `pinned=False` for on-demand facts. Store at
+most 32 updates per source per turn with distinct keys and values up to 1,024
+characters. Supply these explicitly from the application or its validator.
+Free text alone does not populate this ledger.
+
+### Choosing a synthesis mode
+
+`CoreSettings.memory_synthesis` defaults to `adaptive`. Simple acknowledgements
+and explicit changes without conflicts, tools or investigation state use a
+local turn. Use `always` or `local` for a fixed choice. The per-run
+`memory_action` accepts `auto`, `local` and `synthesize`. Withheld answers
+always stay local. Inspect `result.metadata["memory"]` for mode, reason and
+degradation. Local decisions are distinct from fallback after failure.
+
+`memory_max_input_tokens` (24,000 estimated), `memory_max_output_tokens`
+(1,024 requested) and `memory_timeout_seconds` (30) bound synthesis within
+the run allowance. Configure `memory_reasoning_effort`, `memory_model` and
+the orchestrator's `memory_provider` independently of the actor. Providers
+must support the requested output cap and cooperative deadlines. A late
+answer is discarded even if a custom provider ignores the deadline.
+
+Set `memory_async=True` to commit a local turn and schedule a refinement.
+One worker per orchestrator handles at most eight outstanding jobs. The
+provider must support concurrent use or have its own instance. A job may
+publish only against its original session revision and latest turn ID.
+After a restart the local turn survives and queued jobs are lost. A stale
+job, failure or saturated queue leaves the durable local state in effect.
+
+The returned result contains only synchronous calls. Use
+`orchestrator.wait_for_memory(timeout=60)` to drain up to 64 recent reports,
+or inspect the execution journal under the returned memory job ID. Each
+report has a status, the child's `llm_calls` and `combined_budget_usage`
+including the parent. Add only the child calls when aggregating costs.
+Call `orchestrator.close()` on shutdown, outside any session scope.
+
+### Segmented JSON sessions
+
+`JsonFileSessionStore` reads single-file sessions and writes full batches of
+16 records as immutable, SHA-256-addressed segments for context, tool history,
+exchanges and turns. The atomic session head stores the manifest, short tails,
+current view and remaining state. Writers check the revision before publishing.
+A missing or invalid segment fails the load. A crash before publication can
+leave an unreferenced segment. A later identical batch can reuse it.
+
+Back up the **whole session directory** including `segments/` while writes
+are quiescent. Older clients cannot reconstruct a segmented session. For
+single-file compatibility, open the store with `incremental=False`, load,
+then save with that store before downgrading. Custom stores still receive
+the full state. The runtime still reads and reconstructs the complete thread.
 
 ### One bounded synthesis call
 
-At most one memory-model call is made after a completed turn. Its input contains:
+At most one turn synthesis is requested after a completed turn. Its input includes the following.
 
 - the previous bounded handoff;
 - the current user request and assistant outcome;
@@ -249,7 +415,7 @@ custom store.
 ### Persistence and memory interaction
 
 Pending conversation state schema version `"2"` and structured checkpoint
-schema version `6` persist reference envelopes, the effective
+schema versions `6` through `8` persist reference envelopes, the effective
 `ToolArtifactPolicy`, and `ToolArtifactUsage`. Resume restores the same read
 budgets instead of starting fresh.
 

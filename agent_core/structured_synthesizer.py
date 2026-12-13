@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from inspect import Parameter, signature
 from typing import Any, Generic, TypeVar
 
+from agent_core.context_planner import estimate_llm_input_tokens
 from agent_core.context_projection import context_payload_message
 from agent_core.llm.base import BaseLLMProvider, LLMCallOptions, LLMCompletionResult, LLMMessage, completion_content
 from agent_core.llm_budget import run_budgeted_llm_call
@@ -29,6 +30,7 @@ class StructuredSynthesisRequest(Generic[T]):
     options: LLMCallOptions | None = None
     project_payload: bool = False
     protected_payload_fields: tuple[str, ...] = ()
+    on_reserved: Callable[[], None] | None = None
 
 
 class StructuredSynthesizer:
@@ -79,7 +81,13 @@ class StructuredSynthesizer:
             )
 
         options = request.options or LLMCallOptions(response_format={"type": "json_object"})
-        raw_content = self._complete_text(messages=messages, options=options, purpose=request.target_name)
+        if request.target_name in {"turn_memory", "task_memory"} and (
+            estimate_llm_input_tokens(messages=messages, options=options) > self.settings.memory_max_input_tokens
+        ):
+            raise ValueError("Memory exceeds its estimated input token allowance")
+        raw_content = self._complete_text(
+            messages=messages, options=options, purpose=request.target_name, on_reserved=request.on_reserved,
+        )
 
         if self.settings.log_synthesis_payloads:
             logger.info(
@@ -103,6 +111,7 @@ class StructuredSynthesizer:
         messages: list[LLMMessage],
         options: LLMCallOptions | None,
         purpose: str,
+        on_reserved: Callable[[], None] | None = None,
     ) -> str:
         def invoke(projected: list[LLMMessage], effective_options: LLMCallOptions | None) -> LLMCompletionResult:
             if effective_options is not None and self._provider_accepts_options("complete_text"):
@@ -127,6 +136,7 @@ class StructuredSynthesizer:
                 provider=self.provider,
                 model=self.settings.memory_model,
                 category="supervisor",
+                on_reserved=on_reserved,
             )
         )
 

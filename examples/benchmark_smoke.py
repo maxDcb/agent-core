@@ -63,12 +63,14 @@ def run_smoke(
         def validate(candidate):
             return (
                 AcceptanceResult("accepted") if candidate.content.strip() == str(value)
+                and candidate.has_observation("measure", arguments={}, content=str(value))
                 else AcceptanceResult("rejected", ("Report the integer from the measurement tool.",))
             )
 
         return setup_measurement(
             directory=directory / f"trial-{next(trials)}", objective=inputs.objective, value=value,
-            model=inputs.model.version, budget=dict(inputs.budget), acceptance=AcceptancePolicy(validate),
+            model=inputs.model.version, budget=dict(inputs.budget),
+            acceptance=AcceptancePolicy(validate, required_tools=("measure",), version="measure-v1"),
         )
 
     def oracle(inputs: TrialInputs, result: BenchmarkObservation, value: int) -> BenchmarkAssessment:

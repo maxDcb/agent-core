@@ -19,7 +19,7 @@ from agent_core import (
 
 
 def test_run_engine_public_api_is_small_and_explicit() -> None:
-    assert agent_core.__version__ == "0.7.0"
+    assert agent_core.__version__ == "0.8.0"
     assert set(agent_core.__all__) == {
         "AcceptancePolicy",
         "AcceptanceResult",
@@ -47,6 +47,7 @@ def test_run_engine_public_api_is_small_and_explicit() -> None:
         "LLMContextPlan",
         "LLMContextPolicy",
         "LLMContextUsage",
+        "MemoryUpdate",
         "RunContext",
         "RunCheckpoint",
         "RunExecutionBusyError",
@@ -125,6 +126,7 @@ def test_extension_conversation_and_observability_facades_are_explicit() -> None
         "ConversationAgent",
         "ConversationStateView",
         "JsonFileSessionStore",
+        "MemoryUpdate",
         "SessionManager",
         "SessionRepository",
         "SessionState",

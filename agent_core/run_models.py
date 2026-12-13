@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeAlias
 
-from agent_core.acceptance import TaskOutcome, candidate_output_digest
+from agent_core.acceptance import TaskOutcome, verified_candidate
 from agent_core.llm.base import LLMCallRecord, LLMUsageSummary
 from agent_core.run_context import ExecutionScope, RunContext
 from agent_core.types import utc_now_iso
@@ -195,16 +194,9 @@ class AgentRunResult:
 
     @property
     def verified(self) -> bool:
-        acceptance = self.metadata.get("acceptance")
         return (
             self.status == "completed" and self.error is None
-            and self.metadata.get("outcome") == "verified_success"
-            and isinstance(acceptance, dict) and acceptance.get("verdict") == "accepted"
-            and acceptance.get("strength") in {"deterministic", "external"}
-            and isinstance(self.metadata.get("candidate_id"), str)
-            and acceptance.get("candidate_id") == self.metadata["candidate_id"]
-            and acceptance.get("content_sha256") == hashlib.sha256(self.raw_content.encode()).hexdigest()
-            and acceptance.get("output_sha256") == candidate_output_digest(self.output)
+            and verified_candidate(self.metadata, self.raw_content, self.output)
         )
 
     @property
@@ -244,7 +236,9 @@ class AgentRunResult:
             "iterations": self.iterations,
             "tool_calls_used": self.tool_calls_used,
             "llm_calls": [call.to_dict() for call in self.llm_calls],
-            "usage": LLMUsageSummary.from_calls(self.llm_calls).to_dict(),
+            "usage": LLMUsageSummary.from_calls(
+                self.llm_calls, budget_usage=self.metadata.get("llm_budget_usage"),
+            ).to_dict(),
             "metadata": dict(self.metadata),
         }
 
@@ -300,6 +294,8 @@ class AgentRunState:
     continuation_instruction_hash: str | None = None
     schema_version: int = RUN_SCHEMA_VERSION
     objective_digest: str | None = None
+    acceptance_fingerprint: str | None = None
+    options_fingerprint: str | None = None
 
     def transition(self, status: RunStatus) -> None:
         allowed: dict[RunStatus, set[RunStatus]] = {
@@ -334,6 +330,8 @@ class AgentRunState:
             "continued_from_run_id": self.continued_from_run_id,
             "continuation_instruction_hash": self.continuation_instruction_hash,
             "objective_digest": self.objective_digest,
+            "acceptance_fingerprint": self.acceptance_fingerprint,
+            "options_fingerprint": self.options_fingerprint,
         }
 
     @classmethod
@@ -411,4 +409,6 @@ class AgentRunState:
             ),
             schema_version=max(schema_version, RUN_SCHEMA_VERSION) if isinstance(schema_version, int) else 0,
             objective_digest=payload.get("objective_digest") if isinstance(payload.get("objective_digest"), str) else None,
+            acceptance_fingerprint=payload.get("acceptance_fingerprint"),
+            options_fingerprint=payload.get("options_fingerprint"),
         )

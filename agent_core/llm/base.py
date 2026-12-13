@@ -192,11 +192,15 @@ class LLMCallRecord:
     stop_reason: LLMStopReason = "unknown"
     provider_stop_reason: str | None = None
     request_parameters: dict[str, Any] = field(default_factory=dict)
+    journal_call_id: str | None = None
+    failed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         usage = self.usage
         return {
             "call_id": self.call_id,
+            "journal_call_id": self.journal_call_id,
+            "failed": self.failed,
             "call_index": self.call_index,
             "purpose": self.purpose,
             "provider": self.provider,
@@ -226,6 +230,8 @@ class LLMCallRecord:
         duration = payload.get("duration_seconds")
         return cls(
             call_id=call_id,
+            journal_call_id=_optional_text(payload.get("journal_call_id")),
+            failed=payload.get("failed") is True,
             call_index=call_index,
             purpose=str(payload.get("purpose") or "unspecified"),
             provider=_optional_text(payload.get("provider")),
@@ -291,18 +297,23 @@ class LLMUsageSummary:
         }
 
     @classmethod
-    def from_calls(cls, calls: list[LLMCallRecord]) -> LLMUsageSummary:
+    def from_calls(cls, calls: list[LLMCallRecord], *, budget_usage: object = None) -> LLMUsageSummary:
         with_usage = [call for call in calls if call.usage is not None]
         reported_input = sum(call.usage.input_tokens for call in with_usage if call.usage is not None)
         reported_output = sum(call.usage.output_tokens for call in with_usage if call.usage is not None)
-        complete = len(with_usage) == len(calls)
+        # A reservation can survive a crash without a corresponding provider response.
+        started = budget_usage.get("calls_started") if isinstance(budget_usage, dict) else None
+        complete = (
+            len(with_usage) == len(calls) and all(call.provider_attempts == 1 and not call.failed for call in calls)
+            and (started is None or started == len(calls))
+        )
         return cls(
             call_count=len(calls),
             calls_with_token_usage=len(with_usage),
             token_usage_complete=complete,
             input_tokens=reported_input if complete else None,
             output_tokens=reported_output if complete else None,
-            total_tokens=reported_input + reported_output if complete else None,
+            total_tokens=sum(call.usage.total_tokens for call in with_usage if call.usage is not None) if complete else None,
             reported_input_tokens=reported_input,
             reported_output_tokens=reported_output,
         )
@@ -312,8 +323,8 @@ _LLM_CALL_COLLECTOR: ContextVar[list[LLMCallRecord] | None] = ContextVar("llm_ca
 
 
 @contextmanager
-def capture_llm_calls() -> Iterator[list[LLMCallRecord]]:
-    calls: list[LLMCallRecord] = []
+def capture_llm_calls(records: list[LLMCallRecord] | None = None) -> Iterator[list[LLMCallRecord]]:
+    calls: list[LLMCallRecord] = [] if records is None else records
     token = _LLM_CALL_COLLECTOR.set(calls)
     try:
         yield calls
@@ -321,12 +332,16 @@ def capture_llm_calls() -> Iterator[list[LLMCallRecord]]:
         _LLM_CALL_COLLECTOR.reset(token)
 
 
-def publish_llm_completion(completion: LLMCompletionResult, *, purpose: str = "unspecified") -> LLMCompletionResult:
+def publish_llm_completion(
+    completion: LLMCompletionResult, *, purpose: str = "unspecified",
+    journal_call_id: str | None = None, failed: bool = False,
+) -> LLMCompletionResult:
     collector = _LLM_CALL_COLLECTOR.get()
     if collector is not None:
-        collector.append(
-            LLMCallRecord.from_completion(completion, call_index=len(collector) + 1, purpose=purpose)
-        )
+        record = LLMCallRecord.from_completion(completion, call_index=len(collector) + 1, purpose=purpose)
+        record.journal_call_id = journal_call_id
+        record.failed = failed
+        collector.append(record)
     return completion
 
 

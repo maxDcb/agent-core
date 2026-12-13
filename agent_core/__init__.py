@@ -14,6 +14,7 @@ from agent_core.context_planner import (
 )
 from agent_core.execution_context import ExecutionContext
 from agent_core.llm_budget import LLMBudget, LLMBudgetExceededError, LLMBudgetUsage
+from agent_core.memory.facts import MemoryUpdate
 from agent_core.output_contracts import (
     JSON_SCHEMA_DRAFT,
     FinalOutputMode,
@@ -47,7 +48,7 @@ from agent_core.tool_artifacts import (
     ToolArtifactUsage,
 )
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 __all__ = [
     "AcceptancePolicy",
@@ -76,6 +77,7 @@ __all__ = [
     "LLMBudgetUsage",
     "JsonFileRunStore",
     "JsonFileArtifactStore",
+    "MemoryUpdate",
     "RunContext",
     "RunCheckpoint",
     "RunExecutionBusyError",

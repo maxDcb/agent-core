@@ -1,0 +1,6731 @@
+{
+  "python": "3.12.10",
+  "system": "Windows",
+  "model": "offline deterministic provider",
+  "memory": [
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "correct",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 498
+      }
+    },
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "correct",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 449
+      }
+    },
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "revoke",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 377
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 493
+      }
+    },
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "revoke",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 377
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 444
+      }
+    },
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "dense",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 768
+      }
+    },
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "dense",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 718
+      }
+    },
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "dense_exact",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 772
+      }
+    },
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "dense_exact",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 723
+      }
+    },
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "revoke_dense",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 377
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 768
+      }
+    },
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "revoke_dense",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 377
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 718
+      }
+    },
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "revision",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 215
+      }
+    },
+    {
+      "backend": "native",
+      "chat": true,
+      "case": "revision",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 215
+      }
+    },
+    {
+      "backend": "native",
+      "chat": false,
+      "case": "correct",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 370
+      },
+      "after": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 476
+      }
+    },
+    {
+      "backend": "native",
+      "chat": false,
+      "case": "revoke",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": false,
+        "est_input_messages_only": 363
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": false,
+        "est_input_messages_only": 469
+      }
+    },
+    {
+      "backend": "native",
+      "chat": false,
+      "case": "dense",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 370
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 857
+      }
+    },
+    {
+      "backend": "native",
+      "chat": false,
+      "case": "dense_exact",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 370
+      },
+      "after": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 860
+      }
+    },
+    {
+      "backend": "native",
+      "chat": false,
+      "case": "revoke_dense",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": false,
+        "est_input_messages_only": 363
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 857
+      }
+    },
+    {
+      "backend": "native",
+      "chat": false,
+      "case": "revision",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 370
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 287
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "correct",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 498
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "correct",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 449
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "revoke",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 377
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 493
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "revoke",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 377
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 444
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "dense",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 768
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "dense",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 718
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "dense_exact",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 772
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "dense_exact",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 723
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "revoke_dense",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 377
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 768
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "revoke_dense",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": true,
+        "est_input_messages_only": 377
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 718
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "revision",
+      "window": 256,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 215
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "case": "revision",
+      "window": 16000,
+      "during": {
+        "old": true,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": true,
+        "est_input_messages_only": 382
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 215
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": false,
+      "case": "correct",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 370
+      },
+      "after": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 476
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": false,
+      "case": "revoke",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": false,
+        "est_input_messages_only": 363
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": false,
+        "est_input_messages_only": 469
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": false,
+      "case": "dense",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 370
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 857
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": false,
+      "case": "dense_exact",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 370
+      },
+      "after": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 860
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": false,
+      "case": "revoke_dense",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": false,
+        "withdrawn": true,
+        "old_in_note": false,
+        "est_input_messages_only": 363
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 857
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": false,
+      "case": "revision",
+      "window": 16000,
+      "during": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 370
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 287
+      }
+    }
+  ],
+  "policy": [
+    {
+      "backend": "native",
+      "chat": true,
+      "before": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 468
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 312
+      }
+    },
+    {
+      "backend": "native",
+      "chat": false,
+      "before": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 464
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 283
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": true,
+      "before": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 468
+      },
+      "after": {
+        "old": true,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 312
+      }
+    },
+    {
+      "backend": "langgraph",
+      "chat": false,
+      "before": {
+        "old": false,
+        "new": true,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 464
+      },
+      "after": {
+        "old": false,
+        "new": false,
+        "withdrawn": false,
+        "old_in_note": false,
+        "est_input_messages_only": 283
+      }
+    }
+  ],
+  "order": [
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 5,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 60.34
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 6,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 62.31
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 7,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 62.48
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 9,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 60.52
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 11,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 60.57
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 13,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 59.3
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 14,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 61.91
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 15,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 63.5
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 71.82
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 58.8,
+      "samples_ms": [
+        58.8,
+        57.96,
+        60.14
+      ]
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {
+        "actor": 6
+      },
+      "est_input": 9444,
+      "local_ms": 68.66
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {
+        "actor": 6
+      },
+      "est_input": 9444,
+      "local_ms": 71.86
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {},
+      "est_input": 11229,
+      "local_ms": 64.47
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 8872,
+      "local_ms": 60.44
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 62.11
+    },
+    {
+      "backend": "native",
+      "mode": "chat_direct",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 65.09
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 5,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 5,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 1,
+        "decide": 1
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 4467,
+      "local_ms": 42.76
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 6,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 2,
+        "decide": 1
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 5633,
+      "local_ms": 45.96
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 7,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 7,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 2,
+        "decide": 2
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 6408,
+      "local_ms": 51.08
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 9,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 9,
+      "reads": 3,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 3,
+        "decide": 2
+      },
+      "with_rule": {
+        "actor": 3
+      },
+      "est_input": 9544,
+      "local_ms": 65.73
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 11,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 3,
+        "decide": 3
+      },
+      "with_rule": {
+        "actor": 4
+      },
+      "est_input": 12483,
+      "local_ms": 75.99
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 13,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 13,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 4,
+        "decide": 4
+      },
+      "with_rule": {
+        "actor": 4
+      },
+      "est_input": 14592,
+      "local_ms": 79.73
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 14,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 14,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 16897,
+      "local_ms": 85.18
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 15,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 18610,
+      "local_ms": 82.78
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 18610,
+      "local_ms": 86.52
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 18610,
+      "local_ms": 86.85,
+      "samples_ms": [
+        86.58,
+        87.07,
+        86.85
+      ]
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 17,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "render": 2
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 2
+      },
+      "est_input": 22783,
+      "local_ms": 128.94
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 17,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "render": 2
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 2
+      },
+      "est_input": 22783,
+      "local_ms": 95.09
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 17,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "render": 2
+      },
+      "with_rule": {},
+      "est_input": 25179,
+      "local_ms": 99.75
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 20428,
+      "local_ms": 84.62
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "memo",
+          "cap": null,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": null,
+          "effort": null
+        },
+        "reflect": {
+          "model": "memo",
+          "cap": null,
+          "effort": null
+        },
+        "decide": {
+          "model": "memo",
+          "cap": null,
+          "effort": null
+        },
+        "render": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 18610,
+      "local_ms": 87.55
+    },
+    {
+      "backend": "native",
+      "mode": "chat_investigate",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "memo",
+          "cap": 900,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "reflect": {
+          "model": "memo",
+          "cap": 900,
+          "effort": null
+        },
+        "decide": {
+          "model": "memo",
+          "cap": 900,
+          "effort": null
+        },
+        "render": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 18610,
+      "local_ms": 92.43
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 5,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 5,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 1,
+        "decide": 1
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 4469,
+      "local_ms": 44.02
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 6,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 2,
+        "decide": 1
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 5635,
+      "local_ms": 47.76
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 7,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 7,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 2,
+        "decide": 2
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 6410,
+      "local_ms": 50.7
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 9,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 9,
+      "reads": 3,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 3,
+        "decide": 2
+      },
+      "with_rule": {
+        "actor": 3
+      },
+      "est_input": 9547,
+      "local_ms": 64.06
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 11,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 3,
+        "decide": 3
+      },
+      "with_rule": {
+        "actor": 4
+      },
+      "est_input": 12487,
+      "local_ms": 82.62
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 13,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 13,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 4,
+        "decide": 4
+      },
+      "with_rule": {
+        "actor": 4
+      },
+      "est_input": 14596,
+      "local_ms": 85.88
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 14,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 14,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 16902,
+      "local_ms": 86.71
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 15,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 17402,
+      "local_ms": 89.77
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 19126,
+      "local_ms": 84.21
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 19126,
+      "local_ms": 86.44,
+      "samples_ms": [
+        85.48,
+        89.1,
+        86.44
+      ]
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 19,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 2,
+        "render": 2
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 2
+      },
+      "est_input": 23819,
+      "local_ms": 115.61
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 19,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 2,
+        "render": 2
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 2
+      },
+      "est_input": 23819,
+      "local_ms": 207.8
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 19,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 2,
+        "render": 2
+      },
+      "with_rule": {},
+      "est_input": 26223,
+      "local_ms": 103.0
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 20944,
+      "local_ms": 88.88
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "memo",
+          "cap": null,
+          "effort": "high"
+        },
+        "actor": {
+          "model": "actor",
+          "cap": null,
+          "effort": "high"
+        },
+        "reflect": {
+          "model": "memo",
+          "cap": null,
+          "effort": "high"
+        },
+        "decide": {
+          "model": "memo",
+          "cap": null,
+          "effort": "high"
+        },
+        "review": {
+          "model": "memo",
+          "cap": null,
+          "effort": "high"
+        },
+        "render": {
+          "model": "actor",
+          "cap": 900,
+          "effort": "high"
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 19126,
+      "local_ms": 88.91
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "memo",
+          "cap": 900,
+          "effort": "high"
+        },
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": "high"
+        },
+        "reflect": {
+          "model": "memo",
+          "cap": 900,
+          "effort": "high"
+        },
+        "decide": {
+          "model": "memo",
+          "cap": 900,
+          "effort": "high"
+        },
+        "review": {
+          "model": "memo",
+          "cap": 900,
+          "effort": "high"
+        },
+        "render": {
+          "model": "actor",
+          "cap": 900,
+          "effort": "high"
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 19126,
+      "local_ms": 93.97
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "early_final",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 14,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 4,
+        "render": 1
+      },
+      "est_input": 16301,
+      "local_ms": 83.54
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "wrong_once",
+      "budget": 16,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 19126,
+      "local_ms": 84.66
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "wrong_once",
+      "budget": 17,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 17,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 1
+      },
+      "est_input": 21514,
+      "local_ms": 98.0
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "wrong_once",
+      "budget": 18,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 18,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 2,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 1
+      },
+      "est_input": 22019,
+      "local_ms": 92.35
+    },
+    {
+      "backend": "native",
+      "mode": "chat_deep",
+      "variant": "wrong_once",
+      "budget": 19,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 19,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 2,
+        "render": 2
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 2
+      },
+      "est_input": 23819,
+      "local_ms": 93.81
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 5,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 71.33
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 6,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 74.0
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 7,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 72.97
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 9,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 73.55
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 11,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 69.49
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 13,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 69.53
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 14,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 70.89
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 15,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 72.56
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 68.83
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 70.0,
+      "samples_ms": [
+        70.0,
+        68.23,
+        72.69
+      ]
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {
+        "actor": 6
+      },
+      "est_input": 9590,
+      "local_ms": 81.35
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {
+        "actor": 6
+      },
+      "est_input": 9590,
+      "local_ms": 80.01
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {},
+      "est_input": 12120,
+      "local_ms": 83.8
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 9614,
+      "local_ms": 71.51
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "actor": {
+          "model": "actor",
+          "cap": null,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 69.43
+    },
+    {
+      "backend": "native",
+      "mode": "task",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 74.17
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 5,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 4
+      },
+      "est_input": 6350,
+      "local_ms": 74.81
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 6,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5
+      },
+      "est_input": 8493,
+      "local_ms": 88.28
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 7,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 89.01
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 9,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 88.2
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 11,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 89.9
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 13,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 88.08
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 14,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 91.54
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 15,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 90.48
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 86.49
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 88.31,
+      "samples_ms": [
+        89.07,
+        88.31,
+        87.92
+      ]
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 9,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "review": 2
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "review": 2
+      },
+      "est_input": 13190,
+      "local_ms": 107.08
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 8,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "review": 1
+      },
+      "est_input": 11948,
+      "local_ms": 98.75
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 8,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "review": 1
+      },
+      "with_rule": {},
+      "est_input": 15321,
+      "local_ms": 101.78
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 12717,
+      "local_ms": 93.85
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "actor",
+          "cap": 6000,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": null,
+          "effort": null
+        },
+        "review": {
+          "model": "actor",
+          "cap": 6000,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 88.81
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "review": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 106.17
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "wrong_once",
+      "budget": 6,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5
+      },
+      "est_input": 8493,
+      "local_ms": 87.44
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "wrong_once",
+      "budget": 7,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 95.53
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "wrong_once",
+      "budget": 8,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 8,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "review": 1
+      },
+      "est_input": 11948,
+      "local_ms": 104.07
+    },
+    {
+      "backend": "native",
+      "mode": "task_investigate",
+      "variant": "wrong_once",
+      "budget": 9,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 9,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "review": 2
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "review": 2
+      },
+      "est_input": 13190,
+      "local_ms": 108.48
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 5,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 5,
+      "reads": 3,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 1
+      },
+      "est_input": 5538,
+      "local_ms": 64.13
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 6,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 6,
+      "reads": 3,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 2
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 2
+      },
+      "est_input": 6640,
+      "local_ms": 67.55
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 7,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 2
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 2
+      },
+      "est_input": 8646,
+      "local_ms": 82.73
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 9,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 9,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 3
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 3
+      },
+      "est_input": 11941,
+      "local_ms": 101.07
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 11,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 113.01
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 13,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 114.61
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 14,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 105.95
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 15,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 110.56
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 105.06
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 111.73,
+      "samples_ms": [
+        113.33,
+        108.67,
+        111.73
+      ]
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 13,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "review": 2
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "review": 2
+      },
+      "est_input": 17811,
+      "local_ms": 162.89
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 12,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 16545,
+      "local_ms": 120.96
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 12,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {},
+      "est_input": 21600,
+      "local_ms": 126.52
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 18996,
+      "local_ms": 119.27
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "actor",
+          "cap": 6000,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": null,
+          "effort": null
+        },
+        "reflect": {
+          "model": "actor",
+          "cap": 6000,
+          "effort": null
+        },
+        "review": {
+          "model": "actor",
+          "cap": 6000,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 114.54
+    },
+    {
+      "backend": "native",
+      "mode": "task_every_batch",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "reflect": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "review": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 115.12
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 5,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 63.14
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 6,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 62.75
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 7,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 65.67
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 9,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 60.98
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 11,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 64.21
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 13,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 60.01
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 14,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 66.94
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 15,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 66.6
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 61.26
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 62.7,
+      "samples_ms": [
+        59.64,
+        63.05,
+        62.7
+      ]
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {
+        "actor": 6
+      },
+      "est_input": 9444,
+      "local_ms": 72.03
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {
+        "actor": 6
+      },
+      "est_input": 9444,
+      "local_ms": 67.24
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {},
+      "est_input": 11229,
+      "local_ms": 74.35
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 8872,
+      "local_ms": 62.82
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 62.9
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_direct",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7357,
+      "local_ms": 76.89
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 5,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 5,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 1,
+        "decide": 1
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 4467,
+      "local_ms": 54.44
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 6,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 2,
+        "decide": 1
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 5633,
+      "local_ms": 59.16
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 7,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 7,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 2,
+        "decide": 2
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 6408,
+      "local_ms": 59.44
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 9,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 9,
+      "reads": 3,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 3,
+        "decide": 2
+      },
+      "with_rule": {
+        "actor": 3
+      },
+      "est_input": 9544,
+      "local_ms": 72.8
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 11,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 3,
+        "decide": 3
+      },
+      "with_rule": {
+        "actor": 4
+      },
+      "est_input": 12483,
+      "local_ms": 86.56
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 13,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 13,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 4,
+        "decide": 4
+      },
+      "with_rule": {
+        "actor": 4
+      },
+      "est_input": 14592,
+      "local_ms": 89.51
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 14,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 14,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 16897,
+      "local_ms": 94.53
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 15,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 18610,
+      "local_ms": 111.14
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 18610,
+      "local_ms": 193.9
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 18610,
+      "local_ms": 93.45,
+      "samples_ms": [
+        106.23,
+        92.04,
+        93.45
+      ]
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 17,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "render": 2
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 2
+      },
+      "est_input": 22783,
+      "local_ms": 98.69
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 17,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "render": 2
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 2
+      },
+      "est_input": 22783,
+      "local_ms": 104.0
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 17,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "render": 2
+      },
+      "with_rule": {},
+      "est_input": 25179,
+      "local_ms": 102.29
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 20428,
+      "local_ms": 94.5
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "memo",
+          "cap": null,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": null,
+          "effort": null
+        },
+        "reflect": {
+          "model": "memo",
+          "cap": null,
+          "effort": null
+        },
+        "decide": {
+          "model": "memo",
+          "cap": null,
+          "effort": null
+        },
+        "render": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 18610,
+      "local_ms": 98.6
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_investigate",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "memo",
+          "cap": 900,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "reflect": {
+          "model": "memo",
+          "cap": 900,
+          "effort": null
+        },
+        "decide": {
+          "model": "memo",
+          "cap": 900,
+          "effort": null
+        },
+        "render": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 18610,
+      "local_ms": 104.94
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 5,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 5,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 1,
+        "decide": 1
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 4469,
+      "local_ms": 49.22
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 6,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 2,
+        "decide": 1
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 5635,
+      "local_ms": 54.22
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 7,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 7,
+      "reads": 2,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 2,
+        "reflect": 2,
+        "decide": 2
+      },
+      "with_rule": {
+        "actor": 2
+      },
+      "est_input": 6410,
+      "local_ms": 54.2
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 9,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 9,
+      "reads": 3,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 3,
+        "decide": 2
+      },
+      "with_rule": {
+        "actor": 3
+      },
+      "est_input": 9547,
+      "local_ms": 71.39
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 11,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 3,
+        "decide": 3
+      },
+      "with_rule": {
+        "actor": 4
+      },
+      "est_input": 12487,
+      "local_ms": 85.21
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 13,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 13,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 4,
+        "decide": 4
+      },
+      "with_rule": {
+        "actor": 4
+      },
+      "est_input": 14596,
+      "local_ms": 86.13
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 14,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 14,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 16902,
+      "local_ms": 94.4
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 15,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 15,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 17402,
+      "local_ms": 96.32
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 19126,
+      "local_ms": 95.06
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 19126,
+      "local_ms": 94.59,
+      "samples_ms": [
+        94.59,
+        94.95,
+        93.8
+      ]
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 19,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 2,
+        "render": 2
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 2
+      },
+      "est_input": 23819,
+      "local_ms": 106.1
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 19,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 2,
+        "render": 2
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 2
+      },
+      "est_input": 23819,
+      "local_ms": 104.77
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 19,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 2,
+        "render": 2
+      },
+      "with_rule": {},
+      "est_input": 26223,
+      "local_ms": 104.57
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 20944,
+      "local_ms": 95.93
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "memo",
+          "cap": null,
+          "effort": "high"
+        },
+        "actor": {
+          "model": "actor",
+          "cap": null,
+          "effort": "high"
+        },
+        "reflect": {
+          "model": "memo",
+          "cap": null,
+          "effort": "high"
+        },
+        "decide": {
+          "model": "memo",
+          "cap": null,
+          "effort": "high"
+        },
+        "review": {
+          "model": "memo",
+          "cap": null,
+          "effort": "high"
+        },
+        "render": {
+          "model": "actor",
+          "cap": 900,
+          "effort": "high"
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 19126,
+      "local_ms": 98.63
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "memo",
+          "cap": 900,
+          "effort": "high"
+        },
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": "high"
+        },
+        "reflect": {
+          "model": "memo",
+          "cap": 900,
+          "effort": "high"
+        },
+        "decide": {
+          "model": "memo",
+          "cap": 900,
+          "effort": "high"
+        },
+        "review": {
+          "model": "memo",
+          "cap": 900,
+          "effort": "high"
+        },
+        "render": {
+          "model": "actor",
+          "cap": 900,
+          "effort": "high"
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 19126,
+      "local_ms": 110.47
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "early_final",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 14,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 4,
+        "decide": 4,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 4,
+        "render": 1
+      },
+      "est_input": 16301,
+      "local_ms": 90.66
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "wrong_once",
+      "budget": 16,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 16,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 5,
+        "render": 1
+      },
+      "est_input": 19126,
+      "local_ms": 104.24
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "wrong_once",
+      "budget": 17,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 17,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 1,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 1
+      },
+      "est_input": 21514,
+      "local_ms": 103.42
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "wrong_once",
+      "budget": 18,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 18,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 2,
+        "render": 1
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 1
+      },
+      "est_input": 22019,
+      "local_ms": 107.55
+    },
+    {
+      "backend": "langgraph",
+      "mode": "chat_deep",
+      "variant": "wrong_once",
+      "budget": 19,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 19,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "decide": 4,
+        "review": 2,
+        "render": 2
+      },
+      "with_rule": {
+        "actor": 6,
+        "render": 2
+      },
+      "est_input": 23819,
+      "local_ms": 105.97
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 5,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 73.67
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 6,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 73.02
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 7,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 75.61
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 9,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 74.29
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 11,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 74.45
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 13,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 74.95
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 14,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 79.02
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 15,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 74.89
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 73.8
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 72.61,
+      "samples_ms": [
+        72.61,
+        71.81,
+        75.12
+      ]
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {
+        "actor": 6
+      },
+      "est_input": 9590,
+      "local_ms": 82.11
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {
+        "actor": 6
+      },
+      "est_input": 9590,
+      "local_ms": 83.7
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "actor": 6
+      },
+      "with_rule": {},
+      "est_input": 12120,
+      "local_ms": 86.9
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 9614,
+      "local_ms": 75.27
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "actor": {
+          "model": "actor",
+          "cap": null,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 77.96
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "actor": 5
+      },
+      "with_rule": {
+        "actor": 5
+      },
+      "est_input": 7479,
+      "local_ms": 82.02
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 5,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 5,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 4
+      },
+      "est_input": 6350,
+      "local_ms": 78.9
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 6,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5
+      },
+      "est_input": 8493,
+      "local_ms": 87.44
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 7,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 97.31
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 9,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 94.89
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 11,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 91.78
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 13,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 91.41
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 14,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 96.75
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 15,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 95.84
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 90.29
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 93.33,
+      "samples_ms": [
+        92.56,
+        93.33,
+        95.59
+      ]
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 9,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "review": 2
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "review": 2
+      },
+      "est_input": 13190,
+      "local_ms": 112.55
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 8,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "review": 1
+      },
+      "est_input": 11948,
+      "local_ms": 109.45
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 8,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "review": 1
+      },
+      "with_rule": {},
+      "est_input": 15321,
+      "local_ms": 111.18
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 12717,
+      "local_ms": 99.61
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "actor",
+          "cap": 6000,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": null,
+          "effort": null
+        },
+        "review": {
+          "model": "actor",
+          "cap": 6000,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 91.1
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "review": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 102.86
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "wrong_once",
+      "budget": 6,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 6,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5
+      },
+      "est_input": 8493,
+      "local_ms": 93.38
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "wrong_once",
+      "budget": 7,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "review": 1
+      },
+      "est_input": 9729,
+      "local_ms": 98.53
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "wrong_once",
+      "budget": 8,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 8,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "review": 1
+      },
+      "est_input": 11948,
+      "local_ms": 106.64
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_investigate",
+      "variant": "wrong_once",
+      "budget": 9,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 9,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "review": 2
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "review": 2
+      },
+      "est_input": 13190,
+      "local_ms": 108.82
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 5,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 5,
+      "reads": 3,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 1
+      },
+      "est_input": 5538,
+      "local_ms": 64.68
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 6,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 6,
+      "reads": 3,
+      "order_ok": false,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 2
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 3,
+        "reflect": 2
+      },
+      "est_input": 6640,
+      "local_ms": 68.98
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 7,
+      "verified": false,
+      "status": "failed",
+      "outcome": "failed",
+      "calls": 7,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 2
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 4,
+        "reflect": 2
+      },
+      "est_input": 8646,
+      "local_ms": 85.5
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 9,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 9,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 3
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 3
+      },
+      "est_input": 11941,
+      "local_ms": 99.59
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 11,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 110.29
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 13,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 110.13
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 14,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 107.7
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 15,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 115.54
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 16,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 111.11
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "normal",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 115.22,
+      "samples_ms": [
+        111.82,
+        116.0,
+        115.22
+      ]
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "wrong_once",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 13,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "review": 2
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "review": 2
+      },
+      "est_input": 17811,
+      "local_ms": 134.16
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "wrong_always",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 12,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 16545,
+      "local_ms": 126.45
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "dense_alias",
+      "budget": 24,
+      "verified": false,
+      "status": "completed",
+      "outcome": "partial_result",
+      "calls": 12,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": false,
+      "returned_answer": false,
+      "roles": {
+        "plan": 1,
+        "actor": 6,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {},
+      "est_input": 21600,
+      "local_ms": 135.4
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "dense_exact",
+      "budget": 24,
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 18996,
+      "local_ms": 123.77
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "caps",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "actor",
+          "cap": 6000,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": null,
+          "effort": null
+        },
+        "reflect": {
+          "model": "actor",
+          "cap": 6000,
+          "effort": null
+        },
+        "review": {
+          "model": "actor",
+          "cap": 6000,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 112.16
+    },
+    {
+      "backend": "langgraph",
+      "mode": "task_every_batch",
+      "variant": "caps_context",
+      "budget": 24,
+      "options_by_role": {
+        "plan": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "actor": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "reflect": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        },
+        "review": {
+          "model": "actor",
+          "cap": 900,
+          "effort": null
+        }
+      },
+      "verified": true,
+      "status": "completed",
+      "outcome": "verified_success",
+      "calls": 11,
+      "reads": 4,
+      "order_ok": true,
+      "had_answer": true,
+      "returned_answer": true,
+      "roles": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "with_rule": {
+        "plan": 1,
+        "actor": 5,
+        "reflect": 4,
+        "review": 1
+      },
+      "est_input": 14302,
+      "local_ms": 124.23
+    }
+  ],
+  "scaling": [
+    {
+      "chat": true,
+      "growing": false,
+      "samples": [
+        {
+          "turn": 8,
+          "keys": 8,
+          "last8_median_ms": 16.6,
+          "est_input_messages_only": 1044,
+          "run_states_bytes": 25280,
+          "all_json_bytes": 113451,
+          "session_bytes": 31865
+        },
+        {
+          "turn": 32,
+          "keys": 8,
+          "last8_median_ms": 33.14,
+          "est_input_messages_only": 1907,
+          "run_states_bytes": 101221,
+          "all_json_bytes": 758940,
+          "session_bytes": 160183
+        },
+        {
+          "turn": 64,
+          "keys": 8,
+          "last8_median_ms": 48.35,
+          "est_input_messages_only": 1907,
+          "run_states_bytes": 202558,
+          "all_json_bytes": 1813369,
+          "session_bytes": 339266
+        }
+      ]
+    },
+    {
+      "chat": true,
+      "growing": true,
+      "samples": [
+        {
+          "turn": 8,
+          "keys": 64,
+          "last8_median_ms": 16.8,
+          "est_input_messages_only": 1178,
+          "run_states_bytes": 25280,
+          "all_json_bytes": 113459,
+          "session_bytes": 31865
+        },
+        {
+          "turn": 32,
+          "keys": 256,
+          "last8_median_ms": 33.83,
+          "est_input_messages_only": 1936,
+          "run_states_bytes": 101231,
+          "all_json_bytes": 734150,
+          "session_bytes": 160183
+        },
+        {
+          "turn": 64,
+          "keys": 512,
+          "last8_median_ms": 49.91,
+          "est_input_messages_only": 1936,
+          "run_states_bytes": 202573,
+          "all_json_bytes": 1672909,
+          "session_bytes": 339266
+        }
+      ]
+    },
+    {
+      "chat": false,
+      "growing": false,
+      "samples": [
+        {
+          "turn": 8,
+          "keys": 8,
+          "last8_median_ms": 14.07,
+          "est_input_messages_only": 877,
+          "run_states_bytes": 114062,
+          "all_json_bytes": 114062,
+          "session_bytes": 0
+        },
+        {
+          "turn": 32,
+          "keys": 8,
+          "last8_median_ms": 13.54,
+          "est_input_messages_only": 881,
+          "run_states_bytes": 459716,
+          "all_json_bytes": 459716,
+          "session_bytes": 0
+        },
+        {
+          "turn": 64,
+          "keys": 8,
+          "last8_median_ms": 13.03,
+          "est_input_messages_only": 881,
+          "run_states_bytes": 920708,
+          "all_json_bytes": 920708,
+          "session_bytes": 0
+        }
+      ]
+    },
+    {
+      "chat": false,
+      "growing": true,
+      "samples": [
+        {
+          "turn": 8,
+          "keys": 64,
+          "last8_median_ms": 15.34,
+          "est_input_messages_only": 1048,
+          "run_states_bytes": 167178,
+          "all_json_bytes": 167178,
+          "session_bytes": 0
+        },
+        {
+          "turn": 32,
+          "keys": 256,
+          "last8_median_ms": 19.28,
+          "est_input_messages_only": 1051,
+          "run_states_bytes": 1336380,
+          "all_json_bytes": 1336380,
+          "session_bytes": 0
+        },
+        {
+          "turn": 64,
+          "keys": 512,
+          "last8_median_ms": 25.02,
+          "est_input_messages_only": 1051,
+          "run_states_bytes": 4443644,
+          "all_json_bytes": 4443644,
+          "session_bytes": 0
+        }
+      ]
+    }
+  ],
+  "ranking": [
+    {
+      "keys": 32,
+      "query_chars": 32,
+      "records": 12,
+      "found": true,
+      "median_ms": 0.156
+    },
+    {
+      "keys": 32,
+      "query_chars": 8192,
+      "records": 12,
+      "found": true,
+      "median_ms": 2.617
+    },
+    {
+      "keys": 512,
+      "query_chars": 32,
+      "records": 12,
+      "found": true,
+      "median_ms": 11.991
+    },
+    {
+      "keys": 512,
+      "query_chars": 8192,
+      "records": 12,
+      "found": true,
+      "median_ms": 55.316
+    },
+    {
+      "keys": 2048,
+      "query_chars": 32,
+      "records": 12,
+      "found": true,
+      "median_ms": 48.446
+    },
+    {
+      "keys": 2048,
+      "query_chars": 8192,
+      "records": 12,
+      "found": true,
+      "median_ms": 226.557
+    }
+  ]
+}

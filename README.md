@@ -7,7 +7,7 @@ their own prompts, tools, policy rules, storage and domain memory. It is meant
 to be the generic runtime under an agent application, not a domain-specific
 agent package.
 
-Version `0.7.0` is an alpha release. The runtime is usable and tested, but the
+Version `0.8.0` is an alpha release. The runtime is usable and tested, but the
 public API may still evolve before `1.0.0`.
 
 See the [model-led runtime and migration guide](docs/model-led-runtime-refactoring.md)
@@ -24,6 +24,7 @@ See [benchmark readiness](docs/benchmark_readiness.md) for the offline evaluatio
 - Optional structured investigation runner with a checkpointed plan, after-tool revisions, and final draft critique
 - Tool registry and small tool protocol
 - Persisted, idempotent autonomous run lifecycle
+- Scoped facts, corrections and bounded memory for structured task continuations
 - Optional conversation threads and memory lifecycle helpers
 - Policy guardrail entry points for tool execution
 - Domain hooks for application-specific prompt and memory extensions
@@ -59,8 +60,9 @@ artifact store, LLM budget, context planner, output contract, and run store as
 the ordinary structured runner. The task specification also accepts
 `reasoning_effort` for providers that support it.
 
-The runner synthesizes an initial plan, revises open gaps and next actions
-after each completed tool batch, and critiques the actual final response,
+The runner synthesizes an initial plan, reflects on stagnation by default
+(set `investigation_reflection="every_batch"` to review each completed tool batch),
+and critiques the actual final response,
 including the provider's JSON contract output when one is required.
 These supervisory calls consume the same LLM budget and appear in run call
 telemetry. Their compact state is saved in the structured checkpoint and
@@ -78,7 +80,7 @@ supervision yields capacity to execution and finalization.
 From a tagged Git repository:
 
 ```bash
-python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.7.0"
+python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.8.0"
 ```
 
 For local development:
@@ -258,17 +260,30 @@ repository.
 
 ## Incremental Conversation Memory
 
-Conversation memory is committed as an append-only journal instead of being
-re-summarized from the full thread:
+Each completed turn records the raw messages, validation verdict and exchange
+events before producing a bounded `TurnMemory`. The current `SessionView` is
+rebuilt from that journal. Rejected answers remain available for audit and are
+withheld from normal replay. The default `memory_synthesis="adaptive"` handles
+simple acknowledgements and explicit updates locally. More involved turns use
+the configured memory model.
 
-- every completed assistant/tool exchange produces an `ExchangeMemory`;
-- investigation reflections are reused as structured exchange-memory events;
-- one bounded `TurnMemory` is synthesized from the current turn's ordered
-  events after the final answer;
-- each turn stores an immutable turn summary and a complete replacement
-  operational handoff;
-- `SessionView` is the latest valid handoff and is rebuilt deterministically
-  from the append-only turn journal.
+Applications can preserve facts, constraints and open tasks across compaction.
+
+```python
+from agent_core import MemoryUpdate, RunOptions
+
+options = RunOptions.direct(memory_updates=(
+    MemoryUpdate("participants", "32", action="correct"),
+    MemoryUpdate("seats_per_table", "6", kind="constraint"),
+))
+```
+
+Pass these options to `ConversationAgent.execute_turn`. Active constraints
+must all fit within `memory_retrieval_limit` and `memory_retrieval_chars`.
+Both runtimes fail before dispatch if they cannot fit. Only declare values
+supplied by the user. For independently verified values, return updates from
+the validator in `AcceptanceResult`. See [memory and storage](docs/memory_and_artifacts.md)
+for conflict resolution, token limits, deferred synthesis and segmented backups.
 
 The turn-memory synthesizer never receives the complete conversation or an
 overflow backlog. A synthesis failure commits a deterministic fallback, so it
@@ -277,17 +292,14 @@ retried indefinitely. If execution stops after the raw conversation block is
 saved but before its memory commit, the next prompt build reconstructs the
 missing exchange and turn records without an LLM call.
 
-The replacement handoff is updated conservatively from the previous handoff and
-the current turn. Still-relevant facts, constraints, failed approaches and
-unresolved contradictions are retained even when the current turn does not
-repeat them. They are removed only when the objective changes or current
-evidence explicitly resolves, supersedes or invalidates them.
+The prose handoff is best effort. Explicit records survive a missing summary
+and remain available to bounded retrieval within their conversation scope.
 
 `CoreSettings.turn_memory_synthesis_prompt` customizes the single post-turn
 memory call. `memory_max_turn_input_chars`, `memory_max_handoff_chars`, and
 `memory_max_turn_summary_chars` bound its input and prose outputs. The complete
-turn journal remains persisted even though only the latest compact handoff is
-injected into later prompts.
+turn journal remains persisted. Later prompts receive the latest compact
+handoff and selected records alongside recent history.
 
 For long turns, cumulative controller state and runtime/domain JSON are
 projected first. The serialized fixed payload is then measured and its exact
@@ -326,7 +338,15 @@ stops, a dedicated no-tool model call renders the user-visible answer as natural
 text from the original request, candidate draft, and auditable state. Empty,
 tool-calling, raw-JSON, or failed final responses fall back to the bounded
 deterministic state renderer so the conversation still completes. The result
-metadata reports `final_response_origin` as `model` or `fallback`.
+metadata reports `final_response_origin` as `model`, `fallback` or `draft`.
+An independent validator can certify a complete draft when rendering is
+unavailable. Check `result.verified` before using the answer automatically.
+
+Both APIs accept [`investigation_reflection`](docs/investigation_modes.md).
+With independent acceptance, supervised conversations use `adaptive` by
+default. Tool failures or repeated evidence can trigger reflection. Without
+independent acceptance, conversation keeps `every_batch`. Structured tasks
+default to `on_stagnation`.
 
 Planning, reflection, decision and critique phases use internal JSON synthesis.
 If a caller needs a structured final answer, pass
@@ -386,6 +406,7 @@ spec = StructuredTaskSpec(
     ),
 )
 
+from pathlib import Path
 from agent_core import AgentRunService, JsonFileRunStore, RunContext
 
 service = AgentRunService(
@@ -393,7 +414,7 @@ service = AgentRunService(
     provider=provider,
     tool_registry=tool_registry,
     policy_engine=policy_engine,
-    run_store=JsonFileRunStore(".agent-core/runs"),
+    run_store=JsonFileRunStore(Path(".agent-core/runs")),
 )
 result = service.execute(
     spec=spec,
@@ -421,6 +442,94 @@ The same pending result can be read after process restart. Repeating
 `resume_pending_tool()` after completion returns the stored result without
 executing the tool again. A tool interrupted before it returned `pending`
 still uses the existing ambiguous-effect recovery path.
+
+### Memory for autonomous tasks
+
+Each structured task has its own checkpointed memory, including tasks without
+a thread. Only `continue_run()` inherits memory. A new `execute()` starts
+independently even under the same parent. The ordinary and investigation
+runners use the same `MemoryUpdate` type as conversations.
+
+```python
+from dataclasses import replace
+from agent_core import MemoryUpdate, RunContext, StructuredTaskSpec
+
+context = RunContext(namespace_id="workshop", application_context={"environment_revision": "v1"})
+spec = StructuredTaskSpec(
+    task_id="seating", system_prompt="Use the supplied constraints.",
+    objective="Calculate the number of tables.",
+    memory_updates=(MemoryUpdate("participants", "24"), MemoryUpdate("seats_per_table", "6", kind="constraint")),
+)
+first = service.execute(spec=spec, context=context)
+revised = service.continue_run(
+    source_run_id=first.run_id, instruction="Recalculate after the attendance correction.",
+    spec=replace(spec, memory_updates=(MemoryUpdate("participants", "32", action="correct"),)),
+    context=context,
+)
+```
+
+The default `memory_action="local"` adds no model call. Set it to `"auto"`
+to follow `CoreSettings.memory_synthesis` or `"synthesize"` to request a
+bounded handoff. Rejected and incomplete candidates stay out of subsequent
+prompts. Only independent validation can publish verified facts through
+`AcceptanceResult.memory_updates`. See [task memory](docs/memory_and_artifacts.md#autonomous-task-memory)
+for replay limits, deferred work and recovery.
+
+## Verify a task and group independent reads
+
+Use `result.verified` as the success criterion for automated consumers. A valid
+schema and a model critique alone cannot certify an answer. Pass an
+`AcceptancePolicy` to `AgentRunService`, `StructuredTaskRunner` or
+`AgentOrchestrator`. The application owns the expected value and validation rules.
+This example assumes a read-only `read_number` tool and a trusted test fixture.
+
+```python
+from agent_core import AcceptancePolicy, AcceptanceResult, StructuredTaskSpec
+
+expected = (17, 23, 31)
+
+def verify_sum(candidate):
+    observed = all(
+        candidate.has_observation("read_number", arguments={"index": i}, content=str(value))
+        for i, value in enumerate(expected)
+    )
+    correct = candidate.content.strip() == str(sum(expected))
+    return AcceptanceResult("accepted" if observed and correct else "rejected")
+
+policy = AcceptancePolicy(verify_sum, required_tools=("read_number",), version="sum-v1")
+tool_registry.register(reader, independent_read=True)
+spec = StructuredTaskSpec(
+    task_id="sum", system_prompt="Return only the integer.", objective="Sum cells 0 to 2.",
+    allowed_tools=["read_number"], max_tool_calls=3,
+    initial_reads=[("read_number", {"index": i}) for i in range(3)],
+)
+service = AgentRunService(
+    settings=settings, provider=provider, tool_registry=tool_registry, policy_engine=policy_engine,
+    run_store=JsonFileRunStore(Path(".agent-core/runs")), acceptance=policy,
+)
+result = service.execute(spec=spec, context=RunContext(namespace_id="cells"))
+if not result.verified:
+    raise RuntimeError(f"Unverified task outcome {result.outcome}")
+```
+
+- `required_tools` checks for successful observations before validation. Check the
+  actual arguments, returned content and optional environment revision in the callback.
+  `candidate.observations` includes failures for diagnostics. `evidence_ids` only
+  lists successful tool observations in the recent window of up to 100 records.
+- Change `version` when validator semantics change. The runtime cannot infer changes
+  inside a callback. Use a new run ID for a different policy, task or conversation options.
+- Register only side-effect-free reads as independent. This hints to the model that
+  it can request several reads in a turn. If all arguments are already known,
+  `initial_reads` deduplicates identical requests and performs the ordered batch before
+  the first actor call. Each request still passes schema, policy, budget and recovery
+  checks. Dependent reads remain model-driven. See [the runnable example](examples/benchmark_scaling.py).
+- The SQLite journal defaults to WAL with full synchronization and one connection
+  per execution scope and thread. Use `SqliteExecutionJournal(path, wal=False)` for a
+  rollback journal. Switch modes while the database is idle.
+- `JsonFileRunStore` shares immutable pages of 16 facts across structured runs
+  in the same namespace, including pending and terminal runs. Read through
+  `load()` or `list()`. Back up the entire namespace including `facts/`.
+  Use `incremental=False` for new writes that need self-contained snapshots.
 
 ## Run-Level LLM Budgets
 
@@ -461,6 +570,16 @@ their metadata. Pending conversation state and structured-task checkpoints
 persist the same usage so resume cannot reset a budget. Exact provider token
 usage replaces pre-call estimates when available; otherwise the controller
 retains its conservative estimate.
+
+`result.llm_calls` counts admitted invocations, including failures and memory calls.
+Each record has a sequential `call_id`, a `failed` flag and an optional `journal_call_id`
+matching model events by correlation ID. Rejections before invocation have no call
+record. A provider may publish a completion or simply return it. The runtime
+records it once. Check `result.to_dict()["usage"]["token_usage_complete"]` before
+using exact totals. Missing usage, retries and unmatched budget reservations can
+leave totals unknown. Partial counts remain available in `reported_input_tokens`
+and `reported_output_tokens`. For instrumented transports inspect
+`provider_requests_started` and `provider_token_usage_complete` in the budget metadata.
 
 ## Provider-Window Context Planning
 
@@ -549,7 +668,7 @@ namespace-scoped, never accept a filesystem path, have their own call/byte
 limits, and do not consume the application tool-call budget. Continue a
 `preview` from its `next_offset`; subsequent `artifact_chunk` responses provide
 another `next_offset` and an `eof` flag. Pending conversation state schema
-version 2 and structured checkpoint schema version 6 persist `artifact_result`
+version 2 and structured checkpoint schema versions 6–8 persist `artifact_result`
 references and artifact usage rather than copying the full result.
 
 Artifact storage is always enabled. `JsonFileArtifactStore` stores plaintext
@@ -636,6 +755,7 @@ from agent_core import (
     LLMContextPlan,
     LLMContextPolicy,
     LLMContextUsage,
+    MemoryUpdate,
     RunContext,
     RunOptions,
     RunStore,

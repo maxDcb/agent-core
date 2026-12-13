@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -260,19 +259,11 @@ class InvestigationState:
             self.stop_reason = "final_critique_rejected"
         return self
 
-    def progress_fingerprint(self) -> str:
-        payload = {
-            "facts": [(fact.summary, round(fact.confidence, 3)) for fact in self.facts],
-            "hypotheses": [(hypothesis.statement, hypothesis.status) for hypothesis in self.hypotheses],
-            "evidence_gaps": self.evidence_gaps,
-            "completed_actions": self.completed_actions,
-            "next_actions": self.next_actions,
-            "risk_notes": self.risk_notes,
-            "confidence": round(self.confidence, 3),
-            "stop_reason": self.stop_reason,
-        }
-        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    def model_view(self) -> dict[str, Any]:
+        """Keep the evidence index for recovery. Only send the latest progress signal to the model."""
+        payload = self.to_dict()
+        payload["metadata"] = {k: v for k, v in self.metadata.items() if not k.startswith("seen_")}
+        return payload
 
     def compact_summary(self) -> dict[str, Any]:
         return {

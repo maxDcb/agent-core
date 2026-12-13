@@ -253,6 +253,8 @@ def test_capacity_stop_never_validates_partial_candidates(tmp_path, behavior):
 
 
 def test_pending_resume_links_namespace_trace_and_retains_redacted_prompt(tmp_path):
+    from agent_core.conversation import MemoryUpdate
+
     class PendingRegister(Register):
         def execute(self, arguments, context):
             self.calls += 1
@@ -268,13 +270,16 @@ def test_pending_resume_links_namespace_trace_and_retains_redacted_prompt(tmp_pa
     )
     context = RunContext(namespace_id="namespace", thread_id="thread", run_id="pending-run")
     started = orchestrator.run_turn_result(
-        thread_id="thread", context=context, user_input=OBJECTIVE, options=RunOptions.direct(max_tool_calls=1),
+        thread_id="thread", context=context, user_input=OBJECTIVE,
+        options=RunOptions.direct(max_tool_calls=1, memory_updates=[MemoryUpdate("format", "integer")]),
     )
     assert started.pending_id == "register-receipt"
     finished = orchestrator.resume_turn(
         pending_id="register-receipt", tool_content="42", thread_id="thread", context=context,
     )
     assert finished.metadata["run_trace_id"] == "pending-run"
+    state = orchestrator.session_manager.repo.load("thread", namespace_id="namespace")
+    assert state["context_blocks"][-1]["metadata"]["memory_updates"][0]["value"] == "integer"
     trace = orchestrator.session_manager.load_run_trace_for_session("thread", "pending-run", namespace_id="namespace")
     assert trace is not None and trace["status"] == "completed"
     assert all(block["redacted"] and block["content"] is None for block in trace["prompt_snapshot"]["blocks"])

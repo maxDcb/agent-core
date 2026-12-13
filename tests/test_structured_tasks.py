@@ -431,7 +431,7 @@ def test_structured_task_runner_passes_configured_max_output_tokens_to_final_out
         assert provider.last_options.max_output_tokens == 12345
 
 
-def test_structured_task_runner_does_not_pass_configured_max_output_tokens_to_tool_loop() -> None:
+def test_structured_task_runner_limits_tool_loop_and_final_output() -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
         root = Path(temp_dir)
         registry = ToolRegistry()
@@ -480,9 +480,9 @@ def test_structured_task_runner_does_not_pass_configured_max_output_tokens_to_to
         assert result.ok is True
         assert len(provider.options_history) == 3
         assert provider.options_history[0] is not None
-        assert provider.options_history[0].max_output_tokens is None
+        assert provider.options_history[0].max_output_tokens == 12345
         assert provider.options_history[1] is not None
-        assert provider.options_history[1].max_output_tokens is None
+        assert provider.options_history[1].max_output_tokens == 12345
         assert provider.options_history[2] is not None
         assert provider.options_history[2].max_output_tokens == 12345
 

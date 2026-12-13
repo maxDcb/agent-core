@@ -3,11 +3,14 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
+from time import monotonic, time
 from typing import Any
 from uuid import uuid4
 
 from agent_core.acceptance import AcceptancePolicy
+from agent_core.context_planner import LLMContextPlanner, llm_context_scope
 from agent_core.evidence import EvidenceLedger, EvidencePolicy, record_tool_evidence
 from agent_core.execution_context import ExecutionContext
 from agent_core.execution_journal import (
@@ -16,8 +19,18 @@ from agent_core.execution_journal import (
     execution_journal_scope,
     record_execution_event,
 )
-from agent_core.llm.base import BaseLLMProvider
+from agent_core.llm.base import BaseLLMProvider, LLMCallRecord
+from agent_core.llm_budget import (
+    LLMBudgetController,
+    check_provider_deadline,
+    llm_budget_scope,
+    provider_deadline_scope,
+)
 from agent_core.logging_utils import safe_preview
+from agent_core.memory.committer import TurnMemorySynthesisInput
+from agent_core.memory.deferred import DeferredMemory
+from agent_core.memory.journal import TurnMemory
+from agent_core.memory.task import TaskMemory, binding
 from agent_core.policy_engine import PolicyEngine
 from agent_core.run_context import RunContext
 from agent_core.run_models import (
@@ -62,8 +75,10 @@ class AgentRunService:
         acceptance: AcceptancePolicy | None = None,
         journal: ExecutionJournal | None = None,
         evidence_policy: EvidencePolicy | None = None,
+        memory_provider: BaseLLMProvider | None = None,
     ) -> None:
         self.settings = settings
+        self.acceptance_fingerprint = acceptance.fingerprint() if acceptance else None
         self.run_store = run_store
         directory = Path(getattr(run_store, "root_directory", settings.session_file.parent))
         self.journal = journal or SqliteExecutionJournal(directory / "execution.sqlite3")
@@ -76,6 +91,7 @@ class AgentRunService:
             policy_engine=policy_engine,
             artifact_store=artifact_store,
             acceptance=acceptance,
+            memory_provider=memory_provider,
         )
         self.investigation_executor = StructuredInvestigationRunner(
             settings=settings,
@@ -84,7 +100,18 @@ class AgentRunService:
             policy_engine=policy_engine,
             artifact_store=self.executor.artifact_store,
             acceptance=acceptance,
+            memory_provider=memory_provider,
         )
+        self._deferred = DeferredMemory(self.executor.memory_committer, self.journal) if settings.memory_async else None
+        self.executor._defer_memory = self.investigation_executor._defer_memory = self._deferred is not None
+
+    def wait_for_memory(self, timeout: float | None = None) -> list[dict[str, Any]]:
+        """Drain reports for refinements, whose costs are separate from the returned run."""
+        return self._deferred.wait(timeout) if self._deferred else []
+
+    def close(self) -> None:
+        if self._deferred:
+            self._deferred.close()
 
     def _executor_for(self, spec: StructuredTaskSpec) -> StructuredTaskRunner:
         return self.investigation_executor if spec.investigation else self.executor
@@ -99,7 +126,7 @@ class AgentRunService:
     ) -> AgentRunResult:
         resolved_run_id = (run_id or context.run_id or f"run-{uuid4().hex}").strip()
         bound_context = context.with_run_id(resolved_run_id)
-        with self.run_store.acquire_execution(
+        with ExitStack() as after_run, self.run_store.acquire_execution(
             namespace_id=bound_context.namespace_id,
             run_id=resolved_run_id,
         ):
@@ -122,12 +149,14 @@ class AgentRunService:
                 run_id=resolved_run_id,
                 strategy="structured",
                 spec_id=spec.task_id,
+                options_fingerprint=spec.fingerprint(),
+                acceptance_fingerprint=self.acceptance_fingerprint,
                 context=bound_context,
             )
             self.run_store.create(state)
             if on_started is not None:
                 on_started(resolved_run_id)
-            return self._start_or_resume_locked(state=state, spec=spec, resume_checkpoint=None)
+            return self._start_or_resume_locked(state=state, spec=spec, resume_checkpoint=None, after_run=after_run)
 
     def continue_run(
         self,
@@ -149,7 +178,9 @@ class AgentRunService:
             raise ValueError("A continuation must use a new run id")
         bound_context = context.with_run_id(resolved_run_id)
         instruction_hash = hashlib.sha256(instruction.encode("utf-8")).hexdigest()
-        with self.run_store.acquire_execution(namespace_id=bound_context.namespace_id, run_id=resolved_run_id):
+        with ExitStack() as after_run, self.run_store.acquire_execution(
+            namespace_id=bound_context.namespace_id, run_id=resolved_run_id,
+        ):
             existing = self.run_store.load(namespace_id=bound_context.namespace_id, run_id=resolved_run_id)
             if existing is not None:
                 self._validate_binding(state=existing, spec=spec, context=bound_context)
@@ -159,14 +190,14 @@ class AgentRunService:
                     or not self._checkpoint_matches_spec(state=existing, spec=spec)
                 ):
                     raise ValueError(f"Run id is already bound to a different continuation: {resolved_run_id}")
-                if existing.result is not None and existing.status in {"completed", "failed", "cancelled", "blocked"}:
+                if existing.result is not None and existing.status in {"pending", "completed", "failed", "cancelled", "blocked"}:
                     return existing.result
                 checkpoint = self._continuation_checkpoint_from_state(existing)
                 if existing.status in {"running", "pending"}:
                     self._mark_active_attempt_interrupted(existing)
                     existing.transition("interrupted")
                     self.run_store.save(existing)
-                return self._start_or_resume_locked(state=existing, spec=spec, resume_checkpoint=checkpoint)
+                return self._start_or_resume_locked(state=existing, spec=spec, resume_checkpoint=checkpoint, after_run=after_run)
 
             source = self.run_store.load(namespace_id=bound_context.namespace_id, run_id=source_run_id)
             if source is None:
@@ -182,6 +213,24 @@ class AgentRunService:
             if source.context.scope != bound_context.scope:
                 raise ValueError("Continuation cannot change the source execution scope")
             source_checkpoint = self._continuation_checkpoint_from_state(source)
+            memory = source_checkpoint.task_memory
+            original = ExecutionContext.from_run_context(context=source.context, settings=self.settings)
+            if memory is not None:
+                if memory.binding != binding(original, source.acceptance_fingerprint):
+                    raise ValueError("Source memory does not match the stored run or effective execution scope")
+                if (
+                    memory.validation.get("outcome") != source.result.outcome
+                    or memory.validation.get("candidate_id") != source.result.metadata.get("candidate_id")
+                ):
+                    raise ValueError("Source memory does not match the completed result")
+            elif source_checkpoint.candidate_record is not None:
+                # Schema 7 predates task records. Recover only the bound final candidate,
+                # never its unlabelled, potentially multi-generation tool transcript.
+                source_checkpoint.task_memory = TaskMemory.from_result(
+                    source.result, original, source.acceptance_fingerprint,
+                )
+                for message in source_checkpoint.messages[:-1]:
+                    message.semantic_role = "history"
             execution_context = ExecutionContext.from_run_context(context=bound_context, settings=self.settings)
             checkpoint = self._executor_for(spec).continuation_checkpoint(
                 spec=spec, context=execution_context, source=source_checkpoint, instruction=instruction,
@@ -190,6 +239,8 @@ class AgentRunService:
                 run_id=resolved_run_id,
                 strategy="structured",
                 spec_id=spec.task_id,
+                options_fingerprint=spec.fingerprint(),
+                acceptance_fingerprint=self.acceptance_fingerprint,
                 context=bound_context,
                 checkpoint=RunCheckpoint(kind="structured_task", sequence=checkpoint.sequence, payload=checkpoint.to_dict()),
                 continued_from_run_id=source_run_id,
@@ -198,7 +249,7 @@ class AgentRunService:
             self.run_store.create(state)
             if on_started is not None:
                 on_started(resolved_run_id)
-            return self._start_or_resume_locked(state=state, spec=spec, resume_checkpoint=checkpoint)
+            return self._start_or_resume_locked(state=state, spec=spec, resume_checkpoint=checkpoint, after_run=after_run)
 
     @staticmethod
     def _continuation_checkpoint_from_state(state: AgentRunState) -> StructuredTaskCheckpoint:
@@ -219,7 +270,7 @@ class AgentRunService:
     ) -> AgentRunResult:
         resolved_run_id = run_id.strip()
         bound_context = context.with_run_id(resolved_run_id)
-        with self.run_store.acquire_execution(
+        with ExitStack() as after_run, self.run_store.acquire_execution(
             namespace_id=bound_context.namespace_id,
             run_id=resolved_run_id,
         ):
@@ -228,6 +279,8 @@ class AgentRunService:
                 raise KeyError(f"Unknown run: {resolved_run_id}")
             self._validate_binding(state=state, spec=spec, context=bound_context)
             if not self._checkpoint_matches_spec(state=state, spec=spec):
+                if state.status in {"created", "completed", "failed", "cancelled", "pending"}:
+                    raise ValueError("Run id is already bound to a different specification")
                 return self._block_recovery(
                     state=state,
                     kind="spec_mismatch",
@@ -264,6 +317,7 @@ class AgentRunService:
                 )
 
             return self._start_or_resume_locked(
+                after_run=after_run,
                 state=state,
                 spec=spec,
                 resume_checkpoint=resume_checkpoint,
@@ -288,7 +342,7 @@ class AgentRunService:
 
         resolved_run_id = run_id.strip()
         bound_context = context.with_run_id(resolved_run_id)
-        with self.run_store.acquire_execution(
+        with ExitStack() as after_run, self.run_store.acquire_execution(
             namespace_id=bound_context.namespace_id,
             run_id=resolved_run_id,
         ):
@@ -315,6 +369,7 @@ class AgentRunService:
                 result=result, reconciled=True,
             )
             return self._start_or_resume_locked(
+                after_run=after_run,
                 state=state,
                 spec=spec,
                 resume_checkpoint=checkpoint,
@@ -334,7 +389,9 @@ class AgentRunService:
 
         resolved_run_id = run_id.strip()
         bound_context = context.with_run_id(resolved_run_id)
-        with self.run_store.acquire_execution(namespace_id=bound_context.namespace_id, run_id=resolved_run_id):
+        with ExitStack() as after_run, self.run_store.acquire_execution(
+            namespace_id=bound_context.namespace_id, run_id=resolved_run_id,
+        ):
             state = self.run_store.load(namespace_id=bound_context.namespace_id, run_id=resolved_run_id)
             if state is None:
                 raise KeyError(f"Unknown run: {resolved_run_id}")
@@ -358,7 +415,7 @@ class AgentRunService:
                 state=state, checkpoint=checkpoint, tool_call_id=pending.tool_call_id,
                 result=ToolResult(ok=ok, content=tool_content), reconciled=False,
             )
-            return self._start_or_resume_locked(state=state, spec=spec, resume_checkpoint=checkpoint)
+            return self._start_or_resume_locked(state=state, spec=spec, resume_checkpoint=checkpoint, after_run=after_run)
 
     def _commit_external_tool_result(
         self,
@@ -369,6 +426,9 @@ class AgentRunService:
         result: ToolResult,
         reconciled: bool,
     ) -> None:
+        context = ExecutionContext.from_run_context(context=state.context, settings=self.settings)
+        if checkpoint.task_memory and checkpoint.task_memory.binding != binding(context, self.acceptance_fingerprint):
+            raise ValueError("Task memory belongs to a different execution scope")
         pending = checkpoint.pending_tool_calls[checkpoint.next_tool_call_index]
         try:
             loaded_arguments = json.loads(pending.arguments_json or "{}")
@@ -403,7 +463,6 @@ class AgentRunService:
         if descriptor is not None:
             history_item["artifact_id"] = descriptor.artifact_id
         operation_id = pending.operation_id or pending.pending_metadata.get("operation_id")
-        context = ExecutionContext.from_run_context(context=state.context, settings=self.settings)
         if isinstance(operation_id, str):
             history_item["operation_id"] = operation_id
         with execution_journal_scope(
@@ -444,6 +503,7 @@ class AgentRunService:
         state: AgentRunState,
         spec: StructuredTaskSpec,
         resume_checkpoint: StructuredTaskCheckpoint | None,
+        after_run: ExitStack,
     ) -> AgentRunResult:
         starting_new_run = state.status == "created"
         if starting_new_run:
@@ -484,7 +544,7 @@ class AgentRunService:
                 )
             result = self._execute_attempt(
                 state=state, spec=spec, attempt=attempt, resume_checkpoint=resume_checkpoint,
-                persist_checkpoint=persist_checkpoint,
+                persist_checkpoint=persist_checkpoint, after_run=after_run,
             )
             record_execution_event(
                 "run.pending" if result.status == "pending" else "run.terminated",
@@ -497,22 +557,30 @@ class AgentRunService:
         self, *, state: AgentRunState, spec: StructuredTaskSpec, attempt: AgentRunAttempt,
         resume_checkpoint: StructuredTaskCheckpoint | None,
         persist_checkpoint: Callable[[StructuredTaskCheckpoint], None],
+        after_run: ExitStack,
     ) -> AgentRunResult:
         execution_context = ExecutionContext.from_run_context(context=state.context, settings=self.settings)
         executor = self._executor_for(spec)
+        active_checkpoint = resume_checkpoint
+
+        def track_checkpoint(checkpoint: StructuredTaskCheckpoint) -> None:
+            nonlocal active_checkpoint
+            active_checkpoint = checkpoint
+            persist_checkpoint(checkpoint)
+
         try:
             if resume_checkpoint is None:
                 task_result = executor.run(
                     spec=spec,
                     context=execution_context,
-                    on_checkpoint=persist_checkpoint,
+                    on_checkpoint=track_checkpoint,
                 )
             else:
                 task_result = executor.resume(
                     spec=spec,
                     context=execution_context,
                     checkpoint=resume_checkpoint,
-                    on_checkpoint=persist_checkpoint,
+                    on_checkpoint=track_checkpoint,
                 )
         except StructuredTaskRecoveryError as exc:
             attempt.finish("blocked", failure_reason=str(exc))
@@ -538,7 +606,10 @@ class AgentRunService:
                 message="Agent run execution failed.",
                 detail=str(exc),
             )
-            result = AgentRunResult(run_id=state.run_id, status="failed", error=error)
+            result = AgentRunResult(
+                run_id=state.run_id, status="failed", error=error,
+                llm_calls=list(active_checkpoint.llm_calls) if active_checkpoint else [],
+            )
             state.error = error
             state.result = result
             attempt.finish("failed", failure_reason=error.message)
@@ -546,7 +617,56 @@ class AgentRunService:
             self.run_store.save(state)
             return result
 
-        return self._commit_task_result(state=state, attempt=attempt, task_result=task_result, spec=spec)
+        result = self._commit_task_result(state=state, attempt=attempt, task_result=task_result, spec=spec)
+        if task_result._deferred_memory and active_checkpoint and result.status == "completed":
+            # Even an immediately completed worker must see the durable result and an unlocked run.
+            after_run.callback(
+                self._schedule_memory, state.context, active_checkpoint, task_result._deferred_memory,
+                result.metadata["memory"]["job_id"],
+            )
+        return result
+
+    def _schedule_memory(
+        self, context: RunContext, checkpoint: StructuredTaskCheckpoint,
+        request: TurnMemorySynthesisInput, job_id: str,
+    ) -> None:
+        if self._deferred is None:
+            return
+        namespace, run_id = context.namespace_id, request.runtime_context["run_id"]
+        sequence = checkpoint.sequence
+
+        def publish(refined: TurnMemory) -> bool:
+            with self.run_store.acquire_execution(namespace_id=namespace, run_id=run_id):
+                state = self.run_store.load(namespace_id=namespace, run_id=run_id)
+                if (
+                    state is None or state.status != "completed" or state.context != context
+                    or state.checkpoint is None or state.checkpoint.sequence != sequence
+                    or state.result is None or state.result.metadata.get("memory", {}).get("job_id") != job_id
+                ):
+                    return False
+                stored = self._continuation_checkpoint_from_state(state)
+                memory = stored.task_memory
+                if memory is None or memory.status.get("job_id") != job_id or memory.validation != request.validation:
+                    return False
+                check_provider_deadline()
+                memory.refine(refined)
+                stored.sequence += 1
+                state.checkpoint = RunCheckpoint(kind="structured_task", sequence=stored.sequence, payload=stored.to_dict())
+                self.run_store.save(state)
+                return True
+
+        budget = checkpoint.llm_budget
+        policy = checkpoint.llm_context_policy
+        timestamp = checkpoint.deadline_timestamp
+        with (
+            llm_budget_scope(LLMBudgetController(budget, usage=checkpoint.llm_budget_usage) if budget else None),
+            llm_context_scope(LLMContextPlanner(policy) if policy else None),
+            provider_deadline_scope(monotonic() + timestamp - time() if timestamp else None),
+        ):
+            self._deferred.submit(
+                request=request, job_id=job_id, namespace=namespace, timeout=self.settings.memory_timeout_seconds,
+                publish=publish,
+            )
 
     def _commit_task_result(
         self,
@@ -630,9 +750,13 @@ class AgentRunService:
             message=message,
             retryable=False,
         )
+        raw_calls = state.checkpoint.payload.get("llm_calls") if state.checkpoint is not None else None
         result = AgentRunResult(
             run_id=state.run_id,
             status="blocked",
+            llm_calls=[
+                call for raw in raw_calls if (call := LLMCallRecord.from_dict(raw)) is not None
+            ] if isinstance(raw_calls, list) else [],
             error=error,
             metadata={"recovery_blocked": True, **(metadata or {})},
         )
@@ -655,15 +779,19 @@ class AgentRunService:
                 failure_reason="Execution ownership was lost before the run reached a terminal state.",
             )
 
-    @staticmethod
-    def _validate_binding(*, state: AgentRunState, spec: StructuredTaskSpec, context: RunContext) -> None:
+    def _validate_binding(self, *, state: AgentRunState, spec: StructuredTaskSpec, context: RunContext) -> None:
+        if state.acceptance_fingerprint != self.acceptance_fingerprint:
+            raise ValueError("Run id is already bound to a different acceptance policy")
         if state.strategy != "structured" or state.spec_id != spec.task_id or state.context != context:
             raise ValueError(f"Run id is already bound to a different request: {state.run_id}")
 
     @staticmethod
     def _checkpoint_matches_spec(*, state: AgentRunState, spec: StructuredTaskSpec) -> bool:
+        fingerprint = spec.fingerprint()
+        if state.options_fingerprint is not None and state.options_fingerprint != fingerprint:
+            return False
         checkpoint = state.checkpoint
         if checkpoint is not None and checkpoint.kind == "structured_task":
             persisted = StructuredTaskCheckpoint.from_dict(checkpoint.payload)
-            return persisted is None or persisted.spec_fingerprint == spec.fingerprint()
+            return persisted is None or persisted.spec_fingerprint == fingerprint
         return True
