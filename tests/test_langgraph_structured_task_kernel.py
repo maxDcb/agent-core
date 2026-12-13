@@ -113,6 +113,10 @@ def test_native_and_langgraph_structured_kernels_have_the_same_result_and_checkp
         for history_item in outcomes[backend]["tool_history"]:
             for key in ("artifact_id", "operation_id", "duration_seconds"):
                 history_item.pop(key, None)
+        # Wall-clock timings vary between runs even with identical scripted calls.
+        for call in outcomes[backend]["llm_calls"]:
+            duration = call.pop("duration_seconds")
+            assert duration >= 0
         assert result.metadata["candidate_id"] == result.metadata["acceptance"]["candidate_id"]
         outcomes[backend]["metadata"].pop("candidate_id")
         outcomes[backend]["metadata"]["acceptance"].pop("candidate_id")
