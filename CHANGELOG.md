@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.8.0
+
+- Shared validated memory across conversations and autonomous structured tasks.
+  Use `MemoryUpdate` to record facts, constraints, decisions and open tasks.
+  Corrections and withdrawals invalidate obsolete summaries.
+- Added adaptive investigation reflection, bounded final reviews and independent
+  validation of complete drafts when a final rendering call cannot fit.
+- Improved provider usage accounting, prepared independent reads and checkpoint
+  recovery. Added paired Azure benchmarks and local regression probes.
+- Added incremental session storage and shared immutable fact pages for structured
+  runs. Back up the entire namespace, including `facts/`. Use `incremental=False`
+  for new self-contained snapshots intended for older readers.
+- Active constraints must fit within both retrieval limits. Both run APIs now
+  fail before model dispatch if the constraint set exceeds either limit.
+
 ## 0.7.0
 
 - Added checkpointed structured investigation with optional planning, progress

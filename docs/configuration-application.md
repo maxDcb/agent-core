@@ -1,17 +1,17 @@
 # Configurer agent-core dans une application Python
 
-Ce guide utilise la révision `c219c62` de `codex/agentic-memory`, Azure OpenAI et les deux moteurs natifs. Le cas de départ est une tâche JSON courte, sans outil, avec une correction à l’étape suivante. Si l’application gère déjà les conversations, elle peut conserver ses sessions.
+Ce guide utilise `agent-core v0.8.0`, Azure OpenAI et les deux moteurs natifs. Le cas de départ est une tâche JSON courte, sans outil, avec une correction à l’étape suivante. Si l’application gère déjà les conversations, elle peut conserver ses sessions.
 
-## 1. Installer la révision testée
+## 1. Installer la version 0.8.0
 
 Depuis l’environnement virtuel de l’application, avec Python 3.11 ou supérieur et un accès Git au dépôt, exécuter la commande suivante. Conserver la même référence dans les dépendances de l’application.
 
 ```powershell
-python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@c219c62b5ed7509a1936ff975f8ec9a1f228be21"
-python -c "import agent_core; from agent_core import MemoryUpdate; print(agent_core.__file__)"
+python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.8.0"
+python -c "import agent_core; from agent_core import MemoryUpdate; print(agent_core.__version__, agent_core.__file__)"
 ```
 
-En développement local, `python -m pip install -e E:\Dev\agent-core` permet de suivre le dépôt sur disque. Le numéro de version affiché par cette branche est encore `0.7.0`. L’identifiant Git permet de retrouver précisément le code testé.
+En développement local, exécuter `python -m pip install -e .` depuis la racine du dépôt pour suivre le code sur disque.
 
 ## 2. Injecter la configuration au démarrage
 
