@@ -1,6 +1,10 @@
 .git/
 .venv/
 .env
+.env.*
+!.env.example
+.azure/
+.agent-core-demo/
 .coverage
 .hypothesis/
 .mypy_cache/

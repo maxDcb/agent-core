@@ -7,7 +7,7 @@ their own prompts, tools, policy rules, storage and domain memory. It is meant
 to be the generic runtime under an agent application, not a domain-specific
 agent package.
 
-Version `0.8.0` is an alpha release. The runtime is usable and tested, but the
+Version `0.9.0` is an alpha release. The runtime is usable and tested, but the
 public API may still evolve before `1.0.0`.
 
 See the [model-led runtime and migration guide](docs/model-led-runtime-refactoring.md)
@@ -80,7 +80,7 @@ supervision yields capacity to execution and finalization.
 From a tagged Git repository:
 
 ```bash
-python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.8.0"
+python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.9.0"
 ```
 
 For local development:
@@ -156,8 +156,7 @@ The host application passes `azure_openai_auth_mode="entra"` through
 `https://cognitiveservices.azure.com/.default` scope for versioned resource
 URLs. For local use, sign in with Azure CLI under an identity authorized on
 the resource and ensure `az` is on the application's `PATH`. For unattended
-execution, supply
-an Azure workload identity or service principal to the process. The selected
+execution, configure a managed identity, federated workload identity, or service principal. The selected
 identity needs the `Cognitive Services OpenAI User` role. In this mode,
 `AZURE_OPENAI_API_KEY` is not required and is never sent. The optional memory
 provider inherits the primary authentication mode unless
@@ -165,12 +164,19 @@ provider inherits the primary authentication mode unless
 supports API key authentication only; choose the native backend for Entra.
 See [Microsoft's Entra authentication guide](https://learn.microsoft.com/azure/ai-services/openai/how-to/managed-identity).
 
+In a local development container, install Azure CLI, set
+`AZURE_TOKEN_CREDENTIALS=AzureCliCredential`, and mount a writable named volume
+at `AZURE_CONFIG_DIR`. Run `az login --use-device-code` inside the container.
+For Azure Container Apps, enable a managed identity, grant it the resource
+role above, and set `AZURE_TOKEN_CREDENTIALS=ManagedIdentityCredential`.
+
 `azure_openai_api_style` selects `chat_completions` (the default) or `responses`
 independently of authentication. The native Responses adapter sends canonical
 messages and function call results as stateless Responses input, maps JSON
 Schema output to `text.format`, and reports Responses token usage and stop
-status. It requests `store=false` and encrypted reasoning output, then replays
-the complete prior response during an active tool continuation. Both API key
+status. It requests `store=false`. Use `/openai/v1` for stateless reasoning
+tool calls. This endpoint supports encrypted reasoning output, which the
+adapter replays during an active tool continuation. Both API key
 and Entra modes remain available. A `/openai/v1` base URL
 calls `/openai/v1/responses`; a resource URL with
 `AZURE_OPENAI_API_VERSION=2025-04-01-preview` calls the versioned

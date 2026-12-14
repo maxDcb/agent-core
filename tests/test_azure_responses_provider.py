@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import time
+
 import httpx
 import pytest
 from openai import AzureOpenAI, OpenAI
@@ -12,8 +13,13 @@ from agent_core.llm.base import LLMCallOptions, LLMMessage, LLMToolCall, LLMTool
 from agent_core.llm.errors import LLMProviderError
 from agent_core.llm.provider_factory import LLMProviderConfig, build_memory_provider, build_provider_from_config
 from agent_core.llm_budget import (
-    LLMBudget, LLMBudgetController, LLMBudgetExceededError,
-    llm_budget_scope, model_continuation_scope, provider_deadline_scope, run_budgeted_llm_call,
+    LLMBudget,
+    LLMBudgetController,
+    LLMBudgetExceededError,
+    llm_budget_scope,
+    model_continuation_scope,
+    provider_deadline_scope,
+    run_budgeted_llm_call,
 )
 from agent_core.settings import CoreSettings
 
@@ -98,6 +104,7 @@ def test_versioned_responses_keeps_key_auth_and_api_version(responses_transport:
     request = responses_transport[0]
     assert request.url.path == "/openai/responses"
     assert request.url.params["api-version"] == "2025-04-01-preview"
+    assert "include" not in json.loads(request.content)
     assert request.headers["api-key"] == "fixture-key"
     assert result.content == '{"status":"OK"}'
 
@@ -311,3 +318,55 @@ def test_responses_deadline_limits_transport_timeout(responses_transport: list[h
     with provider_deadline_scope(time.monotonic() - 1), pytest.raises(LLMBudgetExceededError):
         provider.complete_text(messages=[LLMMessage(role="user", content="hi")], model="gpt-5.5", temperature=0)
     assert len(responses_transport) == 1
+
+@pytest.mark.parametrize("api_style", ["chat_completions", "responses"])
+@pytest.mark.parametrize("path", ["", "/openai/v1"])
+def test_entra_requires_https_before_acquiring_credentials(api_style, path, monkeypatch):
+    monkeypatch.setattr(azure_module, "DefaultAzureCredential", lambda: pytest.fail("credential acquisition attempted"))
+    provider = build_provider_from_config(LLMProviderConfig(
+        provider="azure_openai", azure_openai_auth_mode="entra", azure_openai_api_style=api_style,
+        azure_openai_endpoint=f"http://example.invalid{path}",
+    ))
+    with pytest.raises(LLMProviderError, match="HTTPS") as error:
+        provider.complete_text(messages=[LLMMessage(role="user", content="test")], model="test", temperature=0)
+    assert error.value.kind == "configuration_error"
+
+
+@pytest.mark.parametrize("backend", ["native", "langchain"])
+def test_factory_rejects_unknown_auth_mode_even_with_key(backend):
+    with pytest.raises(ValueError, match="authentication mode"):
+        build_provider_from_config(LLMProviderConfig(
+            provider="azure_openai", model_backend=backend,
+            azure_openai_auth_mode="entraa", azure_openai_api_key="fixture",
+        ))
+
+
+def test_versioned_reasoning_tool_call_requires_v1(responses_transport):
+    provider = AzureOpenAIResponsesProvider(
+        azure_endpoint="https://test.openai.azure.com", api_key="fixture", api_version="2025-04-01-preview",
+    )
+    tool = LLMToolDefinition(name="add", description="Add integers", parameters={"type": "object"})
+    with pytest.raises(LLMProviderError, match="/openai/v1"):
+        provider.complete_with_tools(messages=[LLMMessage(role="user", content="Add")], tools=[tool],
+                                     model="gpt-5.5", temperature=0)
+    assert len(responses_transport) == 1
+    assert provider.describe_capabilities().native_continuation == "unsupported"
+
+
+@pytest.mark.parametrize(("reason", "expected"), [("max_output_tokens", "output_truncation"), ("content_filter", "refusal")])
+def test_incomplete_response_does_not_dispatch_partial_tool_calls(monkeypatch, reason, expected):
+    def respond(request):
+        return httpx.Response(200, json={
+            "id": "resp_partial", "object": "response", "model": "test", "created_at": 1,
+            "status": "incomplete", "incomplete_details": {"reason": reason},
+            "output": [{"type": "function_call", "call_id": "call", "name": "add",
+                        "arguments": "", "status": "incomplete"}],
+        })
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        monkeypatch.setattr(azure_module, "OpenAI", lambda **kw: OpenAI(**kw, http_client=http))
+        provider = AzureOpenAIResponsesProvider(azure_endpoint="https://test.openai.azure.com/openai/v1", api_key="fixture")
+        result = provider.complete_with_tools(messages=[LLMMessage(role="user", content="Add")], tools=[],
+                                              model="test", temperature=0)
+    assert result.stop_reason == expected
+    assert result.tool_calls == []
+    assert result.continuation is None

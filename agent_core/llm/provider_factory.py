@@ -74,6 +74,9 @@ def build_provider_from_config(config: LLMProviderConfig) -> BaseLLMProvider:
             "Supported values are native and langchain."
         )
 
+    if provider_name == "azure_openai" and config.azure_openai_auth_mode.strip().lower() not in {"api_key", "entra"}:
+        raise ValueError("The Azure OpenAI authentication mode must be api_key or entra.")
+
     if model_backend == "langchain":
         if provider_name != "azure_openai":
             raise ValueError(

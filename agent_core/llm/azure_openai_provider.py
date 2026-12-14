@@ -222,25 +222,7 @@ class AzureOpenAIProvider:
         tools: list[LLMToolDefinition] | None,
         options: LLMCallOptions | None = None,
     ) -> tuple[Any, int, dict[str, Any]]:
-        if not self.azure_endpoint_configured:
-            raise LLMProviderError(
-                kind="configuration_error",
-                user_message="The Azure OpenAI endpoint is not configured. Set AZURE_OPENAI_ENDPOINT.",
-                detail="Missing AZURE_OPENAI_ENDPOINT for AzureOpenAIProvider",
-            )
-
-        if self.auth_mode not in {"api_key", "entra"}:
-            raise LLMProviderError(
-                kind="configuration_error",
-                user_message="The Azure OpenAI authentication mode must be api_key or entra.",
-            )
-
-        if self.auth_mode == "api_key" and not self.api_key_configured:
-            raise LLMProviderError(
-                kind="configuration_error",
-                user_message="The Azure OpenAI API key is not configured. Set AZURE_OPENAI_API_KEY.",
-                detail="Missing AZURE_OPENAI_API_KEY for AzureOpenAIProvider",
-            )
+        self._validate_configuration()
 
         capabilities = self.capability_resolver.resolve(model)
         thinking_mode = options.thinking_mode if options is not None else None
@@ -405,6 +387,33 @@ class AzureOpenAIProvider:
         if capabilities.profile_id is not None:
             request_parameters["model_profile"] = capabilities.profile_id
         return response, provider_attempts, request_parameters
+
+    def _validate_configuration(self) -> None:
+        if not self.azure_endpoint_configured:
+            raise LLMProviderError(
+                kind="configuration_error",
+                user_message="The Azure OpenAI endpoint is not configured. Set AZURE_OPENAI_ENDPOINT.",
+                detail="Missing AZURE_OPENAI_ENDPOINT for AzureOpenAIProvider",
+            )
+
+        if self.auth_mode == "entra" and urlsplit(self.azure_endpoint or "").scheme != "https":
+            raise LLMProviderError(
+                kind="configuration_error",
+                user_message="Azure OpenAI Entra authentication requires an HTTPS endpoint.",
+            )
+
+        if self.auth_mode not in {"api_key", "entra"}:
+            raise LLMProviderError(
+                kind="configuration_error",
+                user_message="The Azure OpenAI authentication mode must be api_key or entra.",
+            )
+
+        if self.auth_mode == "api_key" and not self.api_key_configured:
+            raise LLMProviderError(
+                kind="configuration_error",
+                user_message="The Azure OpenAI API key is not configured. Set AZURE_OPENAI_API_KEY.",
+                detail="Missing AZURE_OPENAI_API_KEY for AzureOpenAIProvider",
+            )
 
     def _get_client(self) -> OpenAI:
         if self.client is None:

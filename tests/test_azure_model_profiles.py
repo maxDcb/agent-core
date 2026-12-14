@@ -56,6 +56,8 @@ def test_entra_v1_uses_refreshable_bearer_tokens_without_api_key(monkeypatch: py
 
 
 def test_entra_versioned_endpoint_uses_bearer_token_and_api_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AZURE_OPENAI_AD_TOKEN", "stale-environment-token")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "stale-environment-key")
     requested_scopes: list[str] = []
     monkeypatch.setattr(azure_provider_module, "DefaultAzureCredential", lambda: object())
     monkeypatch.setattr(

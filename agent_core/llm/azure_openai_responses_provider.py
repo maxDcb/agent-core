@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from copy import deepcopy
 from dataclasses import replace
-from typing import Any
+from typing import Any, Never
 
 from azure.core.exceptions import ClientAuthenticationError
 from azure.identity import CredentialUnavailableError
@@ -32,7 +32,12 @@ from agent_core.llm.base import (
 )
 from agent_core.llm.errors import LLMProviderError
 from agent_core.llm.openai_compat import invoke_openai_request_with_adaptive_retry
-from agent_core.llm.provider_contracts import ProviderCapabilities, ProviderContinuation
+from agent_core.llm.provider_contracts import (
+    LLMStopReason,
+    ProviderCapabilities,
+    ProviderContinuation,
+    provider_rejection_reason,
+)
 from agent_core.logging_utils import get_logger
 
 logger = get_logger(__name__)
@@ -102,14 +107,15 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
             capabilities,
             native_tool_calling="supported" if capabilities.model_profile else "unknown",
             structured_outputs="supported" if capabilities.model_profile else "unknown",
-            native_continuation="supported",
+            native_continuation="supported" if self._uses_v1_endpoint else "unsupported",
             constraints=("Responses support varies by model and deployment.",),
         )
 
     def accepts_continuation(self, *, model: str, continuation: ProviderContinuation) -> bool:
         state = continuation.opaque_state
         return (
-            continuation.adapter_id == _CONTINUATION_ADAPTER
+            self._uses_v1_endpoint
+            and continuation.adapter_id == _CONTINUATION_ADAPTER
             and continuation.model == model
             and isinstance(state, dict)
             and isinstance(state.get("segments"), list)
@@ -139,12 +145,7 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
         self, *, messages: list[LLMMessage], tools: list[LLMToolDefinition] | None,
         model: str, temperature: float, options: LLMCallOptions | None,
     ) -> LLMCompletionResult:
-        if not self.azure_endpoint_configured:
-            raise LLMProviderError(kind="configuration_error", user_message="The Azure OpenAI endpoint is not configured. Set AZURE_OPENAI_ENDPOINT.")
-        if self.auth_mode not in {"api_key", "entra"}:
-            raise LLMProviderError(kind="configuration_error", user_message="The Azure OpenAI authentication mode must be api_key or entra.")
-        if self.auth_mode == "api_key" and not self.api_key_configured:
-            raise LLMProviderError(kind="configuration_error", user_message="The Azure OpenAI API key is not configured. Set AZURE_OPENAI_API_KEY.")
+        self._validate_configuration()
 
         profile = self.capability_resolver.resolve(model)
         effort = options.reasoning_effort if options else None
@@ -161,8 +162,10 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
             continuation = None
         request: dict[str, Any] = {
             "model": model, "input": _response_input(messages, continuation),
-            "store": False, "include": ["reasoning.encrypted_content"],
+            "store": False,
         }
+        if self._uses_v1_endpoint:
+            request["include"] = ["reasoning.encrypted_content"]
         audit_request: dict[str, Any] = {"model": model, "temperature": temperature}
         adaptations: list[str] = []
         unsupported = self.capability_resolver.unsupported_parameters_for(model)
@@ -196,8 +199,9 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
 
         audit = audit_request_parameters(audit_request, options)
         audit.adaptations = tuple(adaptations)
+
         def record_request(current_request: dict[str, Any]) -> None:
-            effective = {
+            effective: dict[str, Any] = {
                 key: current_request[key]
                 for key in ("model", "temperature", "max_output_tokens", "parallel_tool_calls", "timeout")
                 if key in current_request
@@ -246,8 +250,8 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
             self._raise_provider_error(exc)
 
         status = getattr(response, "status", None)
-        if status == "failed":
-            raise LLMProviderError(kind="response_error", user_message="Azure OpenAI returned a failed response.")
+        if status not in {"completed", "incomplete"}:
+            raise LLMProviderError(kind="response_error", user_message="Azure OpenAI did not return a completed or incomplete response.")
         output = getattr(response, "output", None)
         if not isinstance(output, list):
             raise LLMProviderError(kind="response_error", user_message="Azure OpenAI returned an unusable response.")
@@ -256,7 +260,7 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
         refused = False
         for item in output:
             item_type = getattr(item, "type", None)
-            if item_type == "function_call":
+            if item_type == "function_call" and status == "completed":
                 tool_calls.append(LLMToolCall(
                     id=item.call_id, name=item.name, arguments_json=item.arguments or "{}",
                 ))
@@ -267,8 +271,8 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
                     elif getattr(part, "type", None) == "refusal":
                         refused = True
         incomplete = getattr(getattr(response, "incomplete_details", None), "reason", None)
-        stop_reason = (
-            "refusal" if refused else
+        stop_reason: LLMStopReason = (
+            "refusal" if refused or incomplete == "content_filter" else
             "tool_request" if tool_calls else
             "output_truncation" if status == "incomplete" and incomplete == "max_output_tokens" else
             "natural_completion" if status == "completed" else "unknown"
@@ -278,8 +282,14 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
         if profile.profile_id:
             request_parameters["model_profile"] = profile.profile_id
         returned_continuation = None
-        if tool_calls:
-            prior_segments = continuation.opaque_state["segments"] if continuation is not None else []
+        if tool_calls and not self._uses_v1_endpoint and any(item.type == "reasoning" for item in output):
+            raise LLMProviderError(
+                kind="configuration_error",
+                user_message="Stateless reasoning tool calls require an Azure OpenAI /openai/v1 endpoint.",
+            )
+        if tool_calls and self._uses_v1_endpoint:
+            state = continuation.opaque_state if continuation is not None else None
+            prior_segments = state["segments"] if isinstance(state, dict) else []
             returned_continuation = ProviderContinuation(
                 adapter_id=_CONTINUATION_ADAPTER, model=model,
                 opaque_state={
@@ -305,7 +315,7 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
             purpose=_call_purpose(options, default="tool_loop" if tools is not None else "text"),
         )
 
-    def _raise_provider_error(self, exc: Exception) -> None:
+    def _raise_provider_error(self, exc: Exception) -> Never:
         if isinstance(exc, (ClientAuthenticationError, CredentialUnavailableError)):
             raise LLMProviderError(kind="configuration_error", user_message="The Azure OpenAI Entra identity is unavailable. Check Azure credential configuration.", detail=str(exc)) from exc
         if isinstance(exc, AuthenticationError):
@@ -317,7 +327,13 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
         if isinstance(exc, RateLimitError):
             raise LLMProviderError(kind="rate_limit_error", user_message="Azure OpenAI rate-limited the request. Wait briefly and try again.", detail=str(exc)) from exc
         if isinstance(exc, (BadRequestError, APIStatusError)):
-            raise LLMProviderError(kind="request_error", user_message="Azure OpenAI rejected the Responses request. Review the model, API version, and payload.", detail=str(exc)) from exc
+            reason = provider_rejection_reason(exc)
+            raise LLMProviderError(
+                kind="context_overflow" if reason == "context_exhaustion" else "request_error",
+                user_message="Azure OpenAI rejected the Responses request. Review the model, API version, and payload.",
+                detail=str(exc),
+                stop_reason=reason,
+            ) from exc
         if isinstance(exc, OpenAIError):
             raise LLMProviderError(kind="unexpected_error", user_message="Azure OpenAI failed unexpectedly.", detail=str(exc)) from exc
         if isinstance(exc, LLMProviderError):

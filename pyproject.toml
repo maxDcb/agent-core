@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-core"
-version = "0.8.0"
+version = "0.9.0"
 description = "Generic LLM orchestration runtime for tool-using AI agents."
 readme = "README.md"
 license = "MIT"
@@ -31,7 +31,7 @@ dependencies = [
     "langchain-openai>=1.6.0,<2.0.0",
     "langgraph>=1.2.10,<2.0.0",
     "langsmith>=0.11.0,<1.0.0",
-    "openai>=2.45.0,<4.0.0",
+    "openai>=3.4.0,<4.0.0",
     "requests>=2.31.0",
 ]
 
