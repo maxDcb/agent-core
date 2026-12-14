@@ -86,6 +86,8 @@ class CoreSettings:
     memory_retrieval_chars: int = 4000
     azure_openai_auth_mode: str = "api_key"
     memory_azure_openai_auth_mode: str | None = None
+    azure_openai_api_style: str = "chat_completions"
+    memory_azure_openai_api_style: str | None = None
 
     def __post_init__(self) -> None:
         if self.memory_synthesis not in {"always", "adaptive", "local"}:

@@ -122,9 +122,10 @@ Or run a small REPL:
 
 ### Native Azure model profiles
 
-The native Azure adapter selects a model profile from the deployment name.
-The profiles describe the accepted reasoning efforts and use
-`max_completion_tokens` for a budget that includes reasoning and visible output.
+The native Azure adapters select a model profile from the deployment name.
+The profiles describe accepted reasoning efforts. Chat Completions uses
+`max_completion_tokens`, while Responses uses `max_output_tokens`, for a
+budget that includes reasoning and visible output.
 
 | Deployment | Reasoning options | Endpoint |
 | --- | --- | --- |
@@ -143,6 +144,7 @@ Entra authentication on both Azure resource URLs and `/openai/v1` endpoints:
 LLM_PROVIDER=azure_openai
 AGENT_CORE_MODEL_BACKEND=native
 AZURE_OPENAI_AUTH_MODE=entra
+AZURE_OPENAI_API_STYLE=responses
 AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com/openai/v1
 AGENT_CORE_MODEL=<deployment-name>
 ```
@@ -162,6 +164,19 @@ provider inherits the primary authentication mode unless
 `memory_azure_openai_auth_mode` overrides it. The LangChain backend currently
 supports API key authentication only; choose the native backend for Entra.
 See [Microsoft's Entra authentication guide](https://learn.microsoft.com/azure/ai-services/openai/how-to/managed-identity).
+
+`azure_openai_api_style` selects `chat_completions` (the default) or `responses`
+independently of authentication. The native Responses adapter sends canonical
+messages and function call results as stateless Responses input, maps JSON
+Schema output to `text.format`, and reports Responses token usage and stop
+status. It requests `store=false` and encrypted reasoning output, then replays
+the complete prior response during an active tool continuation. Both API key
+and Entra modes remain available. A `/openai/v1` base URL
+calls `/openai/v1/responses`; a resource URL with
+`AZURE_OPENAI_API_VERSION=2025-04-01-preview` calls the versioned
+`/openai/responses` route. Do not configure an operation URL as the base URL.
+The optional memory provider can override the style with
+`memory_azure_openai_api_style`. LangChain supports Chat Completions only.
 
 On the tested Azure Foundry endpoint, the DeepSeek `thinking` JSON field is
 rejected. The native adapter translates `LLMCallOptions(thinking_mode="enabled")`

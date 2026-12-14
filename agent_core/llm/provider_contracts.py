@@ -139,7 +139,7 @@ def request_parameter_snapshot(request: dict[str, Any]) -> dict[str, Any]:
     """Return scalar settings without request messages, headers, or schemas."""
 
     fields = (
-        "model", "temperature", "max_tokens", "max_completion_tokens", "reasoning_effort",
+        "model", "temperature", "max_tokens", "max_completion_tokens", "max_output_tokens", "reasoning_effort",
         "reasoning_summary", "reasoning_token_budget", "parallel_tool_calls", "timeout",
     )
     snapshot = {

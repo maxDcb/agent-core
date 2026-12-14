@@ -66,6 +66,12 @@ for the native Azure OpenAI adapter. Both versioned resource URLs and
 A dedicated memory provider inherits the primary mode unless
 `CoreSettings.memory_azure_openai_auth_mode` overrides it. The LangChain
 adapter rejects Entra mode explicitly.
+`LLMProviderConfig.azure_openai_api_style` and
+`CoreSettings.azure_openai_api_style` independently select
+`chat_completions` (default) or `responses`; the memory provider inherits the
+style unless `CoreSettings.memory_azure_openai_api_style` overrides it. The
+Responses adapter is available with the native backend for either Azure
+authentication mode.
 
 Every built-in completion sets `LLMCompletionResult.model_backend` to `native`
 or `langchain`. `LLMCallRecord` persists the same additive field through run

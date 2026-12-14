@@ -121,6 +121,7 @@ def build_settings(*, model: str, memory_model: str, session_file: Path) -> Core
         azure_openai_api_key=os.getenv("AZURE_OPENAI_API_KEY"),
         azure_openai_api_version=os.getenv("AZURE_OPENAI_API_VERSION", "2025-01-01-preview"),
         azure_openai_auth_mode=os.getenv("AZURE_OPENAI_AUTH_MODE", "api_key"),
+        azure_openai_api_style=os.getenv("AZURE_OPENAI_API_STYLE", "chat_completions"),
         azure_anthropic_endpoint=os.getenv("AZURE_ANTHROPIC_ENDPOINT"),
         azure_anthropic_api_key=os.getenv("AZURE_ANTHROPIC_API_KEY"),
         azure_anthropic_api_version=os.getenv("AZURE_ANTHROPIC_API_VERSION"),
@@ -132,6 +133,7 @@ def build_settings(*, model: str, memory_model: str, session_file: Path) -> Core
         memory_azure_openai_api_key=os.getenv("AGENT_CORE_MEMORY_AZURE_OPENAI_API_KEY"),
         memory_azure_openai_api_version=os.getenv("AGENT_CORE_MEMORY_AZURE_OPENAI_API_VERSION"),
         memory_azure_openai_auth_mode=os.getenv("AGENT_CORE_MEMORY_AZURE_OPENAI_AUTH_MODE"),
+        memory_azure_openai_api_style=os.getenv("AGENT_CORE_MEMORY_AZURE_OPENAI_API_STYLE"),
         memory_azure_anthropic_endpoint=os.getenv("AGENT_CORE_MEMORY_AZURE_ANTHROPIC_ENDPOINT"),
         memory_azure_anthropic_api_key=os.getenv("AGENT_CORE_MEMORY_AZURE_ANTHROPIC_API_KEY"),
         memory_azure_anthropic_api_version=os.getenv("AGENT_CORE_MEMORY_AZURE_ANTHROPIC_API_VERSION"),
@@ -416,6 +418,10 @@ def missing_provider_config(settings: CoreSettings) -> list[str]:
             missing.append("AZURE_OPENAI_ENDPOINT")
         if auth_mode not in {"api_key", "entra"}:
             missing.append("AZURE_OPENAI_AUTH_MODE must be api_key or entra")
+        if settings.azure_openai_api_style.strip().lower() not in {"chat_completions", "responses"}:
+            missing.append("AZURE_OPENAI_API_STYLE must be chat_completions or responses")
+        if settings.azure_openai_api_style.strip().lower() == "responses" and model_backend == "langchain":
+            missing.append("AZURE_OPENAI_API_STYLE=responses requires AGENT_CORE_MODEL_BACKEND=native")
         elif auth_mode == "entra":
             if model_backend == "langchain":
                 missing.append("AZURE_OPENAI_AUTH_MODE=entra requires AGENT_CORE_MODEL_BACKEND=native")
