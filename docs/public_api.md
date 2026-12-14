@@ -59,6 +59,14 @@ provider classes and LangChain message types remain internal implementation
 details. A dedicated memory provider may override this with
 `CoreSettings.memory_llm_model_backend`.
 
+`LLMProviderConfig.azure_openai_auth_mode` and
+`CoreSettings.azure_openai_auth_mode` select `api_key` (the default) or `entra`
+for the native Azure OpenAI adapter. Both versioned resource URLs and
+`/openai/v1` endpoints use the Azure credential chain to renew bearer tokens.
+A dedicated memory provider inherits the primary mode unless
+`CoreSettings.memory_azure_openai_auth_mode` overrides it. The LangChain
+adapter rejects Entra mode explicitly.
+
 Every built-in completion sets `LLMCompletionResult.model_backend` to `native`
 or `langchain`. `LLMCallRecord` persists the same additive field through run
 results and structured-task checkpoints; older payloads without the field

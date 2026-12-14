@@ -107,6 +107,37 @@ def test_quickstart_build_settings_reads_langchain_model_backends(tmp_path, monk
     assert quickstart.missing_provider_config(settings) == []
 
 
+def test_quickstart_accepts_entra_without_api_key(tmp_path, monkeypatch) -> None:
+    quickstart = load_example("quickstart")
+    monkeypatch.setenv("LLM_PROVIDER", "azure_openai")
+    monkeypatch.setenv("AGENT_CORE_MODEL_BACKEND", "native")
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.openai.azure.com/openai/v1")
+    monkeypatch.setenv("AZURE_OPENAI_AUTH_MODE", "entra")
+    monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
+
+    settings = quickstart.build_settings(
+        model="gpt-5.5", memory_model="gpt-5.5", session_file=tmp_path / "session.json"
+    )
+
+    assert settings.azure_openai_auth_mode == "entra"
+    assert quickstart.missing_provider_config(settings) == []
+
+
+def test_quickstart_accepts_versioned_endpoint_with_entra(tmp_path, monkeypatch) -> None:
+    quickstart = load_example("quickstart")
+    monkeypatch.setenv("LLM_PROVIDER", "azure_openai")
+    monkeypatch.setenv("AGENT_CORE_MODEL_BACKEND", "native")
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.openai.azure.com")
+    monkeypatch.setenv("AZURE_OPENAI_AUTH_MODE", "entra")
+    monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
+
+    settings = quickstart.build_settings(
+        model="gpt-5.5", memory_model="gpt-5.5", session_file=tmp_path / "session.json"
+    )
+
+    assert quickstart.missing_provider_config(settings) == []
+
+
 def test_quickstart_structured_task_compat_check_returns_bool(tmp_path) -> None:
     quickstart = load_example("quickstart")
 

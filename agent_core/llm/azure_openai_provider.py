@@ -4,6 +4,8 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
+from azure.core.exceptions import ClientAuthenticationError
+from azure.identity import CredentialUnavailableError, DefaultAzureCredential, get_bearer_token_provider
 from openai import (
     APIConnectionError,
     APIStatusError,
@@ -13,6 +15,7 @@ from openai import (
     BadRequestError,
     OpenAI,
     OpenAIError,
+    PermissionDeniedError,
     RateLimitError,
 )
 
@@ -56,7 +59,8 @@ class AzureOpenAIProvider:
 
     Expected environment/config values:
     - azure_endpoint: a versioned Azure resource URL or a full /openai/v1 base URL
-    - api_key: Azure OpenAI key
+    - auth_mode: api_key or entra for either supported Azure endpoint form
+    - api_key: Azure OpenAI key when auth_mode is api_key
     - api_version: the API version for versioned resource URLs
     """
 
@@ -66,6 +70,7 @@ class AzureOpenAIProvider:
         azure_endpoint: str | None = None,
         api_key: str | None = None,
         api_version: str | None = None,
+        auth_mode: str = "api_key",
         capability_resolver: OpenAIModelCapabilityResolver | None = None,
         timeout_seconds: float = 120.0,
     ) -> None:
@@ -75,6 +80,7 @@ class AzureOpenAIProvider:
         self.azure_endpoint = azure_endpoint
         self._uses_v1_endpoint = urlsplit(azure_endpoint or "").path.rstrip("/").endswith("/openai/v1")
         self.api_key = api_key
+        self.auth_mode = auth_mode.strip().lower()
         self.timeout_seconds = max(1.0, float(timeout_seconds))
         self.client: OpenAI | None = None
         self.capability_resolver = capability_resolver or OpenAIModelCapabilityResolver(AZURE_OPENAI_MODEL_PROFILES)
@@ -85,6 +91,7 @@ class AzureOpenAIProvider:
             extra={
                 "azure_endpoint_configured": self.azure_endpoint_configured,
                 "api_key_configured": self.api_key_configured,
+                "auth_mode": self.auth_mode,
                 "api_version": self.api_version,
                 "timeout_seconds": self.timeout_seconds,
             },
@@ -222,7 +229,13 @@ class AzureOpenAIProvider:
                 detail="Missing AZURE_OPENAI_ENDPOINT for AzureOpenAIProvider",
             )
 
-        if not self.api_key_configured:
+        if self.auth_mode not in {"api_key", "entra"}:
+            raise LLMProviderError(
+                kind="configuration_error",
+                user_message="The Azure OpenAI authentication mode must be api_key or entra.",
+            )
+
+        if self.auth_mode == "api_key" and not self.api_key_configured:
             raise LLMProviderError(
                 kind="configuration_error",
                 user_message="The Azure OpenAI API key is not configured. Set AZURE_OPENAI_API_KEY.",
@@ -319,7 +332,18 @@ class AzureOpenAIProvider:
             logger.exception("Azure OpenAI authentication failed")
             raise LLMProviderError(
                 kind="configuration_error",
-                user_message="Azure OpenAI rejected the credentials. Check AZURE_OPENAI_API_KEY and endpoint access.",
+                user_message=(
+                    "Azure OpenAI rejected the Entra identity. Check its resource access."
+                    if self.auth_mode == "entra"
+                    else "Azure OpenAI rejected the credentials. Check AZURE_OPENAI_API_KEY and endpoint access."
+                ),
+                detail=str(exc),
+            ) from exc
+        except (ClientAuthenticationError, CredentialUnavailableError) as exc:
+            logger.exception("Azure OpenAI Entra credential acquisition failed")
+            raise LLMProviderError(
+                kind="configuration_error",
+                user_message="The Azure OpenAI Entra identity is unavailable. Check Azure credential configuration.",
                 detail=str(exc),
             ) from exc
         except (APIConnectionError, APITimeoutError) as exc:
@@ -338,6 +362,13 @@ class AzureOpenAIProvider:
                 detail=str(exc),
             ) from exc
         except (BadRequestError, APIStatusError) as exc:
+            if self.auth_mode == "entra" and isinstance(exc, PermissionDeniedError):
+                logger.exception("Azure OpenAI Entra resource access denied")
+                raise LLMProviderError(
+                    kind="configuration_error",
+                    user_message="Azure OpenAI denied the Entra identity access to this resource. Check its role assignment.",
+                    detail=str(exc),
+                ) from exc
             stop_reason = provider_rejection_reason(exc)
             logger.exception("Azure OpenAI request was rejected by the API")
             raise LLMProviderError(
@@ -378,6 +409,33 @@ class AzureOpenAIProvider:
     def _get_client(self) -> OpenAI:
         if self.client is None:
             assert self.azure_endpoint is not None
+            if self.auth_mode == "entra":
+                # The callable lets the SDK obtain a fresh token for each request when needed.
+                scope = (
+                    "https://ai.azure.com/.default"
+                    if self._uses_v1_endpoint
+                    else "https://cognitiveservices.azure.com/.default"
+                )
+                token_provider = get_bearer_token_provider(
+                    DefaultAzureCredential(), scope
+                )
+                if self._uses_v1_endpoint:
+                    self.client = OpenAI(
+                        base_url=self.azure_endpoint,
+                        api_key=token_provider,
+                        timeout=self.timeout_seconds,
+                        max_retries=0,
+                    )
+                else:
+                    self.client = AzureOpenAI(
+                        azure_endpoint=self.azure_endpoint,
+                        api_version=self.api_version,
+                        azure_ad_token_provider=token_provider,
+                        timeout=self.timeout_seconds,
+                        max_retries=0,
+                    )
+                return self.client
+
             assert self.api_key is not None
             if self._uses_v1_endpoint:
                 self.client = OpenAI(

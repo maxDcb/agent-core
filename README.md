@@ -136,6 +136,33 @@ Set the base URL in `AZURE_OPENAI_ENDPOINT`. A versioned resource URL uses
 Deployments with custom names can bind a profile through the native adapter’s
 `OpenAIModelCapabilityResolver` overrides.
 
+For resources that disable API keys, the native adapter supports Microsoft
+Entra authentication on both Azure resource URLs and `/openai/v1` endpoints:
+
+```bash
+LLM_PROVIDER=azure_openai
+AGENT_CORE_MODEL_BACKEND=native
+AZURE_OPENAI_AUTH_MODE=entra
+AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com/openai/v1
+AGENT_CORE_MODEL=<deployment-name>
+```
+
+The host application passes `azure_openai_auth_mode="entra"` through
+`CoreSettings` or `LLMProviderConfig`. The adapter uses
+`DefaultAzureCredential` and a renewable token provider with the
+`https://ai.azure.com/.default` scope for v1 endpoints, or the
+`https://cognitiveservices.azure.com/.default` scope for versioned resource
+URLs. For local use, sign in with Azure CLI under an identity authorized on
+the resource and ensure `az` is on the application's `PATH`. For unattended
+execution, supply
+an Azure workload identity or service principal to the process. The selected
+identity needs the `Cognitive Services OpenAI User` role. In this mode,
+`AZURE_OPENAI_API_KEY` is not required and is never sent. The optional memory
+provider inherits the primary authentication mode unless
+`memory_azure_openai_auth_mode` overrides it. The LangChain backend currently
+supports API key authentication only; choose the native backend for Entra.
+See [Microsoft's Entra authentication guide](https://learn.microsoft.com/azure/ai-services/openai/how-to/managed-identity).
+
 On the tested Azure Foundry endpoint, the DeepSeek `thinking` JSON field is
 rejected. The native adapter translates `LLMCallOptions(thinking_mode="enabled")`
 into Azure's `reasoning_effort` field. This profile supports enabling thinking.

@@ -120,6 +120,7 @@ def build_settings(*, model: str, memory_model: str, session_file: Path) -> Core
         azure_openai_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
         azure_openai_api_key=os.getenv("AZURE_OPENAI_API_KEY"),
         azure_openai_api_version=os.getenv("AZURE_OPENAI_API_VERSION", "2025-01-01-preview"),
+        azure_openai_auth_mode=os.getenv("AZURE_OPENAI_AUTH_MODE", "api_key"),
         azure_anthropic_endpoint=os.getenv("AZURE_ANTHROPIC_ENDPOINT"),
         azure_anthropic_api_key=os.getenv("AZURE_ANTHROPIC_API_KEY"),
         azure_anthropic_api_version=os.getenv("AZURE_ANTHROPIC_API_VERSION"),
@@ -130,6 +131,7 @@ def build_settings(*, model: str, memory_model: str, session_file: Path) -> Core
         memory_azure_openai_endpoint=os.getenv("AGENT_CORE_MEMORY_AZURE_OPENAI_ENDPOINT"),
         memory_azure_openai_api_key=os.getenv("AGENT_CORE_MEMORY_AZURE_OPENAI_API_KEY"),
         memory_azure_openai_api_version=os.getenv("AGENT_CORE_MEMORY_AZURE_OPENAI_API_VERSION"),
+        memory_azure_openai_auth_mode=os.getenv("AGENT_CORE_MEMORY_AZURE_OPENAI_AUTH_MODE"),
         memory_azure_anthropic_endpoint=os.getenv("AGENT_CORE_MEMORY_AZURE_ANTHROPIC_ENDPOINT"),
         memory_azure_anthropic_api_key=os.getenv("AGENT_CORE_MEMORY_AZURE_ANTHROPIC_API_KEY"),
         memory_azure_anthropic_api_version=os.getenv("AGENT_CORE_MEMORY_AZURE_ANTHROPIC_API_VERSION"),
@@ -409,9 +411,15 @@ def missing_provider_config(settings: CoreSettings) -> list[str]:
         return [] if settings.openai_api_key else ["OPENAI_API_KEY"]
     if provider_name == "azure_openai":
         missing = []
+        auth_mode = settings.azure_openai_auth_mode.strip().lower()
         if not settings.azure_openai_endpoint:
             missing.append("AZURE_OPENAI_ENDPOINT")
-        if not settings.azure_openai_api_key:
+        if auth_mode not in {"api_key", "entra"}:
+            missing.append("AZURE_OPENAI_AUTH_MODE must be api_key or entra")
+        elif auth_mode == "entra":
+            if model_backend == "langchain":
+                missing.append("AZURE_OPENAI_AUTH_MODE=entra requires AGENT_CORE_MODEL_BACKEND=native")
+        elif not settings.azure_openai_api_key:
             missing.append("AZURE_OPENAI_API_KEY")
         return missing
     if provider_name == "azure_anthropic":
