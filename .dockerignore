@@ -1,0 +1,13 @@
+.git/
+.venv/
+.env
+.coverage
+.hypothesis/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+__pycache__/
+artifacts/
+build/
+dist/
