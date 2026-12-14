@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 import pytest
+from azure.core.exceptions import ClientAuthenticationError
 from openai import AzureOpenAI, OpenAI
 
 import agent_core.llm.azure_openai_provider as azure_provider_module
@@ -20,16 +21,117 @@ API_VERSION = "2025-01-01-preview"
 MESSAGES = [LLMMessage(role="user", content="Return the word ready.")]
 
 
+def test_entra_v1_uses_refreshable_bearer_tokens_without_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    requested_scopes: list[str] = []
+    token_calls = 0
+
+    def token_provider() -> str:
+        nonlocal token_calls
+        token_calls += 1
+        return f"entra-token-{token_calls}"
+
+    def build_token_provider(credential: object, scope: str):
+        requested_scopes.append(scope)
+        return token_provider
+
+    monkeypatch.setattr(azure_provider_module, "DefaultAzureCredential", lambda: object())
+    monkeypatch.setattr(azure_provider_module, "get_bearer_token_provider", build_token_provider)
+
+    with _mock_azure_transport(monkeypatch) as requests:
+        provider = AzureOpenAIProvider(
+            azure_endpoint=FOUNDRY_ENDPOINT,
+            api_key="stale-key",
+            auth_mode="entra",
+        )
+        for _ in range(2):
+            result = provider.complete_text(messages=MESSAGES, model="gpt-5.5", temperature=0.0)
+            assert result.content == "ready"
+
+    assert requested_scopes == ["https://ai.azure.com/.default"]
+    assert [request.headers.get("authorization") for request in requests] == [
+        "Bearer entra-token-1",
+        "Bearer entra-token-2",
+    ]
+    assert all("api-key" not in request.headers for request in requests)
+
+
+def test_entra_versioned_endpoint_uses_bearer_token_and_api_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AZURE_OPENAI_AD_TOKEN", "stale-environment-token")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "stale-environment-key")
+    requested_scopes: list[str] = []
+    monkeypatch.setattr(azure_provider_module, "DefaultAzureCredential", lambda: object())
+    monkeypatch.setattr(
+        azure_provider_module,
+        "get_bearer_token_provider",
+        lambda credential, scope: requested_scopes.append(scope) or (lambda: "versioned-token"),
+    )
+
+    with _mock_azure_transport(monkeypatch) as requests:
+        provider = AzureOpenAIProvider(
+            azure_endpoint=VERSIONED_ENDPOINT,
+            api_key="stale-key",
+            api_version=API_VERSION,
+            auth_mode="entra",
+        )
+        result = provider.complete_text(messages=MESSAGES, model="gpt-5.5", temperature=0.0)
+
+    assert result.content == "ready"
+    assert requested_scopes == ["https://cognitiveservices.azure.com/.default"]
+    assert len(requests) == 1
+    assert requests[0].url.path == "/openai/deployments/gpt-5.5/chat/completions"
+    assert requests[0].url.params["api-version"] == API_VERSION
+    assert requests[0].headers["authorization"] == "Bearer versioned-token"
+    assert "api-key" not in requests[0].headers
+
+
+def test_entra_role_denial_reports_resource_access(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(azure_provider_module, "DefaultAzureCredential", lambda: object())
+    monkeypatch.setattr(
+        azure_provider_module,
+        "get_bearer_token_provider",
+        lambda credential, scope: lambda: "token-without-role",
+    )
+
+    with _mock_azure_transport(monkeypatch, response_status=403):
+        provider = AzureOpenAIProvider(azure_endpoint=FOUNDRY_ENDPOINT, auth_mode="entra")
+        with pytest.raises(LLMProviderError) as exc:
+            provider.complete_text(messages=MESSAGES, model="gpt-5.5", temperature=0.0)
+
+    assert exc.value.kind == "configuration_error"
+    assert "role assignment" in exc.value.user_message
+
+
+def test_entra_credential_failure_is_configuration_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unavailable() -> str:
+        raise ClientAuthenticationError(message="No usable identity")
+
+    monkeypatch.setattr(azure_provider_module, "DefaultAzureCredential", lambda: object())
+    monkeypatch.setattr(azure_provider_module, "get_bearer_token_provider", lambda credential, scope: unavailable)
+    provider = AzureOpenAIProvider(azure_endpoint=FOUNDRY_ENDPOINT, auth_mode="entra")
+
+    with pytest.raises(LLMProviderError) as exc:
+        provider.complete_text(messages=MESSAGES, model="gpt-5.5", temperature=0.0)
+
+    assert exc.value.kind == "configuration_error"
+    assert "Entra identity is unavailable" in exc.value.user_message
+
+
 @contextmanager
 def _mock_azure_transport(
     monkeypatch: pytest.MonkeyPatch,
     *,
     reject_effort: bool = False,
+    response_status: int | None = None,
 ) -> Iterator[list[httpx.Request]]:
     requests: list[httpx.Request] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         requests.append(request)
+        if response_status is not None:
+            return httpx.Response(
+                response_status,
+                json={"error": {"code": "PermissionDenied", "message": "Missing required data action"}},
+            )
         payload = json.loads(request.content)
         if reject_effort and "reasoning_effort" in payload:
             return httpx.Response(

@@ -68,6 +68,53 @@ def test_build_provider_selects_langchain_azure_openai_backend() -> None:
     assert provider.tracing_enabled is False
 
 
+def test_build_provider_selects_entra_authentication_without_api_key() -> None:
+    settings = CoreSettings(
+        llm_provider="azure_openai",
+        azure_openai_endpoint="https://primary.openai.azure.com/openai/v1",
+        azure_openai_auth_mode="entra",
+    )
+
+    provider = build_provider(settings)
+
+    assert isinstance(provider, AzureOpenAIProvider)
+    assert provider.auth_mode == "entra"
+    assert provider.api_key is None
+
+
+def test_memory_provider_inherits_and_can_override_azure_auth_mode() -> None:
+    settings = CoreSettings(
+        llm_provider="azure_openai",
+        azure_openai_endpoint="https://primary.openai.azure.com/openai/v1",
+        azure_openai_auth_mode="entra",
+        memory_azure_openai_endpoint="https://memory.openai.azure.com/openai/v1",
+    )
+
+    inherited = build_memory_provider(settings)
+    assert isinstance(inherited, AzureOpenAIProvider)
+    assert inherited.auth_mode == "entra"
+
+    settings.memory_azure_openai_auth_mode = "api_key"
+    overridden = build_memory_provider(settings)
+    assert isinstance(overridden, AzureOpenAIProvider)
+    assert overridden.auth_mode == "api_key"
+
+
+def test_build_provider_rejects_entra_with_langchain_backend() -> None:
+    config = LLMProviderConfig(
+        provider="azure_openai",
+        model_backend="langchain",
+        azure_openai_auth_mode="entra",
+    )
+
+    try:
+        build_provider_from_config(config)
+    except ValueError as exc:
+        assert "requires model_backend=native" in str(exc)
+    else:
+        raise AssertionError("Expected unsupported Entra and LangChain combination to fail")
+
+
 def test_build_provider_explicitly_enables_langchain_tracing() -> None:
     settings = CoreSettings(
         llm_provider="azure_openai",

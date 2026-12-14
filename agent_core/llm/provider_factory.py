@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from agent_core.llm.azure_anthropic_provider import AzureAnthropicProvider
 from agent_core.llm.azure_openai_provider import AzureOpenAIProvider
+from agent_core.llm.azure_openai_responses_provider import AzureOpenAIResponsesProvider
 from agent_core.llm.base import BaseLLMProvider
 from agent_core.llm.langchain_azure_openai_provider import LangChainAzureOpenAIProvider
 from agent_core.llm.openai_provider import OpenAIProvider
@@ -24,6 +25,8 @@ class LLMProviderConfig:
     timeout_seconds: float = 120.0
     model_backend: str = "native"
     langchain_tracing_enabled: bool = False
+    azure_openai_auth_mode: str = "api_key"
+    azure_openai_api_style: str = "chat_completions"
 
 
 _MEMORY_PROVIDER_FIELDS = (
@@ -33,6 +36,8 @@ _MEMORY_PROVIDER_FIELDS = (
     "memory_azure_openai_endpoint",
     "memory_azure_openai_api_key",
     "memory_azure_openai_api_version",
+    "memory_azure_openai_auth_mode",
+    "memory_azure_openai_api_style",
     "memory_azure_anthropic_endpoint",
     "memory_azure_anthropic_api_key",
     "memory_azure_anthropic_api_version",
@@ -69,12 +74,19 @@ def build_provider_from_config(config: LLMProviderConfig) -> BaseLLMProvider:
             "Supported values are native and langchain."
         )
 
+    if provider_name == "azure_openai" and config.azure_openai_auth_mode.strip().lower() not in {"api_key", "entra"}:
+        raise ValueError("The Azure OpenAI authentication mode must be api_key or entra.")
+
     if model_backend == "langchain":
         if provider_name != "azure_openai":
             raise ValueError(
                 "The LangChain model backend currently supports only provider=azure_openai. "
                 f"Received provider={config.provider}."
             )
+        if config.azure_openai_auth_mode.strip().lower() == "entra":
+            raise ValueError("Azure OpenAI Entra authentication requires model_backend=native.")
+        if config.azure_openai_api_style.strip().lower() != "chat_completions":
+            raise ValueError("Azure OpenAI Responses requires model_backend=native.")
         return LangChainAzureOpenAIProvider(
             azure_endpoint=config.azure_openai_endpoint,
             api_key=config.azure_openai_api_key,
@@ -90,10 +102,15 @@ def build_provider_from_config(config: LLMProviderConfig) -> BaseLLMProvider:
         )
 
     if provider_name == "azure_openai":
-        return AzureOpenAIProvider(
+        api_style = config.azure_openai_api_style.strip().lower()
+        if api_style not in {"chat_completions", "responses"}:
+            raise ValueError(f"Unsupported Azure OpenAI API style: {config.azure_openai_api_style}")
+        provider_class = AzureOpenAIResponsesProvider if api_style == "responses" else AzureOpenAIProvider
+        return provider_class(
             azure_endpoint=config.azure_openai_endpoint,
             api_key=config.azure_openai_api_key,
             api_version=config.azure_openai_api_version,
+            auth_mode=config.azure_openai_auth_mode,
             timeout_seconds=config.timeout_seconds,
         )
 
@@ -120,6 +137,8 @@ def _primary_provider_config(settings: CoreSettings) -> LLMProviderConfig:
         azure_openai_endpoint=settings.azure_openai_endpoint,
         azure_openai_api_key=settings.azure_openai_api_key,
         azure_openai_api_version=settings.azure_openai_api_version,
+        azure_openai_auth_mode=settings.azure_openai_auth_mode,
+        azure_openai_api_style=settings.azure_openai_api_style,
         azure_anthropic_endpoint=settings.azure_anthropic_endpoint,
         azure_anthropic_api_key=settings.azure_anthropic_api_key,
         azure_anthropic_api_version=settings.azure_anthropic_api_version,
@@ -142,6 +161,8 @@ def _memory_provider_config(settings: CoreSettings) -> LLMProviderConfig | None:
         azure_openai_endpoint=_prefer_override(settings.memory_azure_openai_endpoint, settings.azure_openai_endpoint),
         azure_openai_api_key=_prefer_override(settings.memory_azure_openai_api_key, settings.azure_openai_api_key),
         azure_openai_api_version=_prefer_override(settings.memory_azure_openai_api_version, settings.azure_openai_api_version),
+        azure_openai_auth_mode=_prefer_override(settings.memory_azure_openai_auth_mode, settings.azure_openai_auth_mode) or "api_key",
+        azure_openai_api_style=_prefer_override(settings.memory_azure_openai_api_style, settings.azure_openai_api_style) or "chat_completions",
         azure_anthropic_endpoint=_prefer_override(settings.memory_azure_anthropic_endpoint, settings.azure_anthropic_endpoint),
         azure_anthropic_api_key=_prefer_override(settings.memory_azure_anthropic_api_key, settings.azure_anthropic_api_key),
         azure_anthropic_api_version=_prefer_override(settings.memory_azure_anthropic_api_version, settings.azure_anthropic_api_version),

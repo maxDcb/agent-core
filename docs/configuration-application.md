@@ -1,13 +1,13 @@
 # Configurer agent-core dans une application Python
 
-Ce guide utilise `agent-core v0.8.0`, Azure OpenAI et les deux moteurs natifs. Le cas de départ est une tâche JSON courte, sans outil, avec une correction à l’étape suivante. Si l’application gère déjà les conversations, elle peut conserver ses sessions.
+Ce guide utilise `agent-core v0.9.0`, Azure OpenAI et les deux moteurs natifs. Le cas de départ est une tâche JSON courte, sans outil, avec une correction à l’étape suivante. Si l’application gère déjà les conversations, elle peut conserver ses sessions.
 
-## 1. Installer la version 0.8.0
+## 1. Installer la version 0.9.0
 
 Depuis l’environnement virtuel de l’application, avec Python 3.11 ou supérieur et un accès Git au dépôt, exécuter la commande suivante. Conserver la même référence dans les dépendances de l’application.
 
 ```powershell
-python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.8.0"
+python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.9.0"
 python -c "import agent_core; from agent_core import MemoryUpdate; print(agent_core.__version__, agent_core.__file__)"
 ```
 

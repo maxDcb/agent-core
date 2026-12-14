@@ -7,7 +7,7 @@ their own prompts, tools, policy rules, storage and domain memory. It is meant
 to be the generic runtime under an agent application, not a domain-specific
 agent package.
 
-Version `0.8.0` is an alpha release. The runtime is usable and tested, but the
+Version `0.9.0` is an alpha release. The runtime is usable and tested, but the
 public API may still evolve before `1.0.0`.
 
 See the [model-led runtime and migration guide](docs/model-led-runtime-refactoring.md)
@@ -80,7 +80,7 @@ supervision yields capacity to execution and finalization.
 From a tagged Git repository:
 
 ```bash
-python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.8.0"
+python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.9.0"
 ```
 
 For local development:
@@ -122,9 +122,10 @@ Or run a small REPL:
 
 ### Native Azure model profiles
 
-The native Azure adapter selects a model profile from the deployment name.
-The profiles describe the accepted reasoning efforts and use
-`max_completion_tokens` for a budget that includes reasoning and visible output.
+The native Azure adapters select a model profile from the deployment name.
+The profiles describe accepted reasoning efforts. Chat Completions uses
+`max_completion_tokens`, while Responses uses `max_output_tokens`, for a
+budget that includes reasoning and visible output.
 
 | Deployment | Reasoning options | Endpoint |
 | --- | --- | --- |
@@ -135,6 +136,53 @@ Set the base URL in `AZURE_OPENAI_ENDPOINT`. A versioned resource URL uses
 `AZURE_OPENAI_API_VERSION`. A full `/openai/v1` base URL selects the v1 client.
 Deployments with custom names can bind a profile through the native adapter’s
 `OpenAIModelCapabilityResolver` overrides.
+
+For resources that disable API keys, the native adapter supports Microsoft
+Entra authentication on both Azure resource URLs and `/openai/v1` endpoints:
+
+```bash
+LLM_PROVIDER=azure_openai
+AGENT_CORE_MODEL_BACKEND=native
+AZURE_OPENAI_AUTH_MODE=entra
+AZURE_OPENAI_API_STYLE=responses
+AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com/openai/v1
+AGENT_CORE_MODEL=<deployment-name>
+```
+
+The host application passes `azure_openai_auth_mode="entra"` through
+`CoreSettings` or `LLMProviderConfig`. The adapter uses
+`DefaultAzureCredential` and a renewable token provider with the
+`https://ai.azure.com/.default` scope for v1 endpoints, or the
+`https://cognitiveservices.azure.com/.default` scope for versioned resource
+URLs. For local use, sign in with Azure CLI under an identity authorized on
+the resource and ensure `az` is on the application's `PATH`. For unattended
+execution, configure a managed identity, federated workload identity, or service principal. The selected
+identity needs the `Cognitive Services OpenAI User` role. In this mode,
+`AZURE_OPENAI_API_KEY` is not required and is never sent. The optional memory
+provider inherits the primary authentication mode unless
+`memory_azure_openai_auth_mode` overrides it. The LangChain backend currently
+supports API key authentication only; choose the native backend for Entra.
+See [Microsoft's Entra authentication guide](https://learn.microsoft.com/azure/ai-services/openai/how-to/managed-identity).
+
+In a local development container, install Azure CLI, set
+`AZURE_TOKEN_CREDENTIALS=AzureCliCredential`, and mount a writable named volume
+at `AZURE_CONFIG_DIR`. Run `az login --use-device-code` inside the container.
+For Azure Container Apps, enable a managed identity, grant it the resource
+role above, and set `AZURE_TOKEN_CREDENTIALS=ManagedIdentityCredential`.
+
+`azure_openai_api_style` selects `chat_completions` (the default) or `responses`
+independently of authentication. The native Responses adapter sends canonical
+messages and function call results as stateless Responses input, maps JSON
+Schema output to `text.format`, and reports Responses token usage and stop
+status. It requests `store=false`. Use `/openai/v1` for stateless reasoning
+tool calls. This endpoint supports encrypted reasoning output, which the
+adapter replays during an active tool continuation. Both API key
+and Entra modes remain available. A `/openai/v1` base URL
+calls `/openai/v1/responses`; a resource URL with
+`AZURE_OPENAI_API_VERSION=2025-04-01-preview` calls the versioned
+`/openai/responses` route. Do not configure an operation URL as the base URL.
+The optional memory provider can override the style with
+`memory_azure_openai_api_style`. LangChain supports Chat Completions only.
 
 On the tested Azure Foundry endpoint, the DeepSeek `thinking` JSON field is
 rejected. The native adapter translates `LLMCallOptions(thinking_mode="enabled")`

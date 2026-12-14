@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.9.0
+
+- Added Microsoft Entra authentication for native Azure OpenAI Chat Completions
+  and Responses through the Azure Identity credential chain. Entra requires HTTPS.
+- Added stateless Azure Responses with structured output, usage reporting and
+  encrypted reasoning replay for tool calls on the v1 endpoint.
+- Raised the minimum OpenAI SDK version to 3.4.0 so explicit Entra credentials
+  take precedence over static Azure credentials inherited from the environment.
+- Added independent authentication and API style settings for the memory provider.
+  Existing configurations default to API keys and Chat Completions.
+
 ## 0.8.0
 
 - Shared validated memory across conversations and autonomous structured tasks.
