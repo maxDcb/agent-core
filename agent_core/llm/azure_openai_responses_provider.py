@@ -31,7 +31,7 @@ from agent_core.llm.base import (
     publish_llm_completion,
 )
 from agent_core.llm.errors import LLMProviderError
-from agent_core.llm.openai_compat import invoke_openai_request_with_adaptive_retry
+from agent_core.llm.openai_compat import create_azure_completion, invoke_openai_request_with_adaptive_retry
 from agent_core.llm.provider_contracts import (
     LLMStopReason,
     ProviderCapabilities,
@@ -222,10 +222,11 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
             attempts += 1
 
         def invoke(current_request: dict[str, Any]) -> Any:
-            return self._get_client().responses.create(**current_request)
+            return create_azure_completion(self._get_client().responses, current_request)
 
         def send(current_request: dict[str, Any]) -> Any:
             return invoke_openai_request_with_adaptive_retry(
+                azure_endpoint=self.azure_endpoint,
                 invoke=invoke, request=current_request, provider_name="Azure OpenAI Responses",
                 logger=logger, capability_resolver=self.capability_resolver,
                 on_attempt=count_attempt, on_request=record_request,

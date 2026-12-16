@@ -297,6 +297,7 @@ class AzureOpenAIProvider:
 
             response = create_chat_completion_with_adaptive_retry(
                 completions=client.chat.completions,
+                azure_endpoint=self.azure_endpoint,
                 request=request,
                 provider_name="Azure OpenAI",
                 logger=logger,

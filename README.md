@@ -192,6 +192,24 @@ records the option requested by the caller, the fields sent to Azure and the
 model reported by Azure. If Azure rejects a required reasoning option, the
 adapter surfaces the error. The reported usage records observed reasoning tokens.
 
+### Azure OpenAI rate limits
+
+After a 429, agent-core pauses new requests to the same Azure endpoint and
+deployment across threads and provider instances in the process. Native Chat
+Completions, Responses and LangChain share the pause. The resource URL and its
+`/openai/v1` form share a key. Other deployments can continue independently.
+Requests already in flight can extend the pause, even on their last attempt.
+
+The retry policy prefers `retry-after-ms`, then `Retry-After` in seconds or as
+an HTTP date. Without a usable delay, it applies exponential backoff with
+jitter. `AGENT_CORE_LLM_RETRY_MAX_DELAY_SECONDS` caps the calculated backoff.
+A run whose deadline cannot accommodate the wait stops before sending another
+request. Waiting consumes no provider request budget.
+
+Set `AGENT_CORE_LOG_LEVEL=DEBUG` to see the request and token limits, remaining
+capacity and reset times returned by Azure. These fields are diagnostic.
+There is no proactive quota reservation or coordination across processes.
+
 ### Optional LangChain model backend for Azure OpenAI
 
 Azure OpenAI can use LangChain for model invocation while the agent loop,

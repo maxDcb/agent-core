@@ -40,6 +40,7 @@ from agent_core.llm.provider_contracts import (
     normalize_provider_stop_reason,
     provider_rejection_reason,
 )
+from agent_core.llm.rate_limit import observe_quota_headers
 from agent_core.logging_utils import get_logger
 
 logger = get_logger(__name__)
@@ -243,6 +244,7 @@ class LangChainAzureOpenAIProvider:
         try:
             response = invoke_openai_request_with_adaptive_retry(
                 invoke=self._invoke_request,
+                azure_endpoint=self.azure_endpoint,
                 request=request,
                 provider_name="Azure OpenAI via LangChain",
                 logger=logger,
@@ -325,7 +327,10 @@ class LangChainAzureOpenAIProvider:
         # Disable LangSmith export unless the host explicitly opts in, even if
         # LANGSMITH_TRACING=true is inherited from the process environment.
         with ls.tracing_context(enabled=self.tracing_enabled):
-            return cast(AIMessage, runnable.invoke(messages, **request))
+            response = cast(AIMessage, runnable.invoke(messages, **request))
+        if isinstance(response, AIMessage):
+            observe_quota_headers(response.response_metadata.get("headers"), deployment)
+        return response
 
     def _validate_configuration(self) -> None:
         if not self.azure_endpoint_configured:
@@ -357,6 +362,7 @@ class LangChainAzureOpenAIProvider:
             timeout=self.timeout_seconds,
             # agent-core owns retries and attempt telemetry for parity with the native adapter.
             max_retries=0,
+            include_response_headers=True,
             cache=False,
         )
 

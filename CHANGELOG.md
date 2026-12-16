@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Azure OpenAI adapters share a process-local pause after a 429 for each
+  endpoint and deployment. The retry policy respects `retry-after-ms` and
+  server delays beyond the backoff cap. Debug logs include Azure quota fields.
+
 ## 0.9.0
 
 - Added Microsoft Entra authentication for native Azure OpenAI Chat Completions

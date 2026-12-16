@@ -476,6 +476,8 @@ def test_azure_provider_contract_maps_common_sdk_errors(
 @pytest.mark.parametrize("backend", ["native", "langchain"])
 def test_azure_provider_contract_maps_exhausted_rate_limit(backend: str, monkeypatch) -> None:
     monkeypatch.setenv("AGENT_CORE_LLM_RETRY_MAX_ATTEMPTS", "1")
+    # Leave no shared backoff on this fixture deployment for subsequent tests.
+    monkeypatch.setenv("AGENT_CORE_LLM_RETRY_INITIAL_DELAY_SECONDS", "0")
     harness = _provider_harness(backend, [_rate_limit_error()])
 
     with pytest.raises(LLMProviderError) as exc_info:
