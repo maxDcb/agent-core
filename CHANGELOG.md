@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.10.1
+
+- Azure OpenAI Responses function tools explicitly use non-strict schemas so
+  optional arguments remain optional. This prevents empty placeholder values
+  from breaking artifact and application tool reads.
+
 ## 0.10.0
 
 - Azure OpenAI adapters share a process-local pause after a 429 for each
