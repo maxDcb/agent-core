@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.10.0
+
 - Azure OpenAI adapters share a process-local pause after a 429 for each
   endpoint and deployment. The retry policy respects `retry-after-ms` and
   server delays beyond the backoff cap. Debug logs include Azure quota fields.
