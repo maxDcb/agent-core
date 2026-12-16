@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import random
 import time
@@ -13,12 +14,15 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, BadReque
 
 from agent_core.llm.openai_request_policy import OpenAIModelCapabilityResolver, select_bad_request_retry_action
 from agent_core.llm.provider_contracts import request_parameter_snapshot
+from agent_core.llm.rate_limit import RateLimitCoordinator, RateLimitKey, observe_quota_headers
 from agent_core.llm_budget import (
     check_provider_deadline,
     provider_request_attempt,
     remaining_provider_seconds,
     schedule_provider_retry,
 )
+
+_azure_rate_limits = RateLimitCoordinator()
 
 DEFAULT_RATE_LIMIT_MAX_ATTEMPTS = 5
 DEFAULT_RATE_LIMIT_INITIAL_DELAY_SECONDS = 10.0
@@ -51,7 +55,7 @@ class OpenAIRateLimitRetryPolicy:
     def retry_delay_seconds(self, *, exc: BaseException, attempt_index: int, random_value: float) -> float:
         retry_after = _retry_after_seconds(exc)
         if retry_after is not None:
-            return min(self.max_delay_seconds, max(0.0, retry_after))
+            return retry_after
 
         base_delay = self.initial_delay_seconds * (self.backoff_multiplier ** max(attempt_index - 1, 0))
         capped_delay = min(self.max_delay_seconds, max(0.0, base_delay))
@@ -61,6 +65,16 @@ class OpenAIRateLimitRetryPolicy:
         jitter_window = capped_delay * self.jitter_ratio
         jitter = (random_value * 2.0 - 1.0) * jitter_window
         return max(0.0, min(self.max_delay_seconds, capped_delay + jitter))
+
+
+def create_azure_completion(resource: Any, request: dict[str, Any]) -> Any:
+    """Collect quota headers while preserving the SDK's parsed return value."""
+    raw_resource = getattr(resource, "with_raw_response", None)
+    if raw_resource is None:  # Custom clients may only implement create().
+        return resource.create(**request)
+    raw = raw_resource.create(**request)
+    observe_quota_headers(raw.headers, str(request["model"]))
+    return raw.parse()
 
 
 def create_chat_completion_with_adaptive_retry(
@@ -77,9 +91,14 @@ def create_chat_completion_with_adaptive_retry(
     on_attempt: Any = None,
     on_request: Callable[[dict[str, Any]], None] | None = None,
     request_timeout_seconds: float | None = None,
+    azure_endpoint: str | None = None,
 ) -> Any:
     return invoke_openai_request_with_adaptive_retry(
-        invoke=lambda current_request: completions.create(**current_request),
+        invoke=lambda current_request: (
+            create_azure_completion(completions, current_request)
+            if azure_endpoint else completions.create(**current_request)
+        ),
+        azure_endpoint=azure_endpoint,
         request=request,
         provider_name=provider_name,
         logger=logger,
@@ -108,6 +127,7 @@ def invoke_openai_request_with_adaptive_retry(
     on_attempt: Any = None,
     on_request: Callable[[dict[str, Any]], None] | None = None,
     request_timeout_seconds: float | None = None,
+    azure_endpoint: str | None = None,
     account_transport_requests: bool = True,
 ) -> Any:
     """Invoke an OpenAI-compatible request while preserving agent-core retry semantics.
@@ -124,8 +144,11 @@ def invoke_openai_request_with_adaptive_retry(
     )
     policy = rate_limit_policy or OpenAIRateLimitRetryPolicy.from_env()
     attempt = 1
+    key = RateLimitKey.azure(azure_endpoint, str(request["model"])) if azure_endpoint else None
 
     while True:
+        if key is not None:
+            _azure_rate_limits.wait(key, sleeper)
         current_request = dict(fallback_request)
         remaining_seconds = remaining_provider_seconds()
         if remaining_seconds is not None and request_timeout_seconds is not None:
@@ -145,20 +168,12 @@ def invoke_openai_request_with_adaptive_retry(
                     on_attempt()
                 if on_request is not None:
                     on_request(current_request)
-                return invoke(current_request)
-        except RateLimitError as exc:
-            attempt = _retry_after_transient_error(
-                exc=exc,
-                attempt=attempt,
-                elapsed_seconds=round(time.monotonic() - attempt_started_at, 3),
-                policy=policy,
-                provider_name=provider_name,
-                logger=logger,
-                fallback_request=fallback_request,
-                sleeper=sleeper,
-                random_fn=random_fn,
-                log_message="%s rate limited chat completion request; retrying",
-            )
+                try:
+                    return invoke(current_request)
+                except APIStatusError as exc:
+                    if key is not None:
+                        observe_quota_headers(exc.response.headers, key.deployment)
+                    raise
         except BadRequestError as exc:
             retry_action = select_bad_request_retry_action(exc, fallback_request)
             if retry_action is None or retry_action.parameter in retried_without or retry_action.parameter in required_parameters:
@@ -232,7 +247,7 @@ def invoke_openai_request_with_adaptive_retry(
                 fallback_request=fallback_request,
                 sleeper=sleeper,
                 random_fn=random_fn,
-                log_message="%s transient chat completion error; retrying",
+                key=key,
             )
 
 
@@ -262,18 +277,22 @@ def _retry_after_transient_error(
     fallback_request: dict[str, Any],
     sleeper: Any,
     random_fn: Any,
-    log_message: str,
+    key: RateLimitKey | None,
 ) -> int:
-    if attempt >= policy.max_attempts:
-        raise exc
-
+    throttled = isinstance(exc, RateLimitError) or getattr(exc, "status_code", None) == 429
     delay_seconds = policy.retry_delay_seconds(
         exc=exc,
         attempt_index=attempt,
         random_value=float(random_fn()),
     )
+    # Publish even when this caller has exhausted its retries or run budget.
+    if throttled and key is not None:
+        _azure_rate_limits.defer(key, delay_seconds)
+    if attempt >= policy.max_attempts:
+        raise exc
+
     logger.warning(
-        log_message,
+        "%s rate limited request; retrying" if throttled else "%s transient request error; retrying",
         provider_name,
         extra={
             "model": fallback_request.get("model"),
@@ -286,7 +305,9 @@ def _retry_after_transient_error(
         },
     )
     schedule_provider_retry(reason=type(exc).__name__, delay_seconds=delay_seconds)
-    sleeper(delay_seconds)
+    # Shared 429 waits happen at admission, including any concurrent extension.
+    if not throttled or key is None:
+        sleeper(delay_seconds)
     return attempt + 1
 
 
@@ -305,20 +326,23 @@ def _retry_after_seconds(exc: BaseException) -> float | None:
     if not headers:
         return None
 
-    retry_after = headers.get("retry-after") or headers.get("Retry-After")
-    if not retry_after:
-        return None
-
-    try:
-        return max(0.0, float(retry_after))
-    except ValueError:
-        pass
-
-    try:
-        parsed = parsedate_to_datetime(retry_after)
-    except (TypeError, ValueError):
-        return None
-    return max(0.0, parsed.timestamp() - time.time())
+    values = {name.lower(): value for name, value in headers.items()}
+    for name, scale in (("retry-after-ms", 1000), ("retry-after", 1)):
+        value = values.get(name)
+        if value is None:
+            continue
+        try:
+            delay = float(value) / scale
+        except (TypeError, ValueError, OverflowError):
+            if name != "retry-after" or not isinstance(value, str):
+                continue
+            try:
+                delay = max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+            except (TypeError, ValueError, OverflowError, OSError):
+                continue
+        if math.isfinite(delay) and delay >= 0:
+            return delay
+    return None
 
 
 def _response_format_type(response_format: Any) -> str | None:
