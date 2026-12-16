@@ -174,8 +174,12 @@ class AzureOpenAIResponsesProvider(AzureOpenAIProvider):
         else:
             request["temperature"] = temperature
         if tools:
+            # Responses may otherwise make optional tool arguments required during schema normalization.
             request["tools"] = [
-                {"type": "function", "name": tool.name, "description": tool.description, "parameters": tool.parameters}
+                {
+                    "type": "function", "name": tool.name, "description": tool.description,
+                    "parameters": tool.parameters, "strict": False,
+                }
                 for tool in tools
             ]
             request["tool_choice"] = "auto"

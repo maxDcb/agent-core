@@ -7,7 +7,7 @@ their own prompts, tools, policy rules, storage and domain memory. It is meant
 to be the generic runtime under an agent application, not a domain-specific
 agent package.
 
-Version `0.10.0` is an alpha release. The runtime is usable and tested, but the
+Version `0.10.1` is an alpha release. The runtime is usable and tested, but the
 public API may still evolve before `1.0.0`.
 
 See the [model-led runtime and migration guide](docs/model-led-runtime-refactoring.md)
@@ -80,7 +80,7 @@ supervision yields capacity to execution and finalization.
 From a tagged Git repository:
 
 ```bash
-python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.10.0"
+python -m pip install "agent-core @ git+https://github.com/maxDcb/agent-core.git@v0.10.1"
 ```
 
 For local development:
@@ -174,7 +174,9 @@ role above, and set `AZURE_TOKEN_CREDENTIALS=ManagedIdentityCredential`.
 independently of authentication. The native Responses adapter sends canonical
 messages and function call results as stateless Responses input, maps JSON
 Schema output to `text.format`, and reports Responses token usage and stop
-status. It requests `store=false`. Use `/openai/v1` for stateless reasoning
+status. Function tools use `strict=false` so their optional arguments remain
+optional; this does not change strict JSON Schema output formats. It requests
+`store=false`. Use `/openai/v1` for stateless reasoning
 tool calls. This endpoint supports encrypted reasoning output, which the
 adapter replays during an active tool continuation. Both API key
 and Entra modes remain available. A `/openai/v1` base URL
