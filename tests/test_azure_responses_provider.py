@@ -36,7 +36,7 @@ def responses_transport(monkeypatch: pytest.MonkeyPatch):
         elif payload.get("tools"):
             output = [
                 {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "encrypted-fixture"},
-                {"type": "function_call", "call_id": "call_1", "name": "add", "arguments": '{"a":2,"b":3}', "status": "completed"},
+                {"type": "function_call", "call_id": "call_1", "name": payload["tools"][0]["name"], "arguments": '{"a":2,"b":3}', "status": "completed"},
             ]
         else:
             output = [{"type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": '{"status":"OK"}', "annotations": []}]}]
@@ -107,6 +107,31 @@ def test_versioned_responses_keeps_key_auth_and_api_version(responses_transport:
     assert "include" not in json.loads(request.content)
     assert request.headers["api-key"] == "fixture-key"
     assert result.content == '{"status":"OK"}'
+
+
+def test_responses_preserves_optional_tool_arguments(responses_transport: list[httpx.Request]) -> None:
+    provider = AzureOpenAIResponsesProvider(azure_endpoint="https://test.openai.azure.com/openai/v1", api_key="fixture")
+    parameters = {
+        "type": "object",
+        "properties": {
+            "artifact_id": {"type": "string"},
+            "continuation": {"type": "string"},
+        },
+        "required": ["artifact_id"],
+        "additionalProperties": False,
+    }
+    tool = LLMToolDefinition(name="read_artifact", description="Read an artifact", parameters=parameters)
+
+    provider.complete_with_tools(
+        messages=[LLMMessage(role="user", content="Inspect the artifact")],
+        tools=[tool], model="gpt-5.5", temperature=0,
+    )
+
+    payload = json.loads(responses_transport[0].content)
+    assert payload["tools"] == [{
+        "type": "function", "name": "read_artifact", "description": "Read an artifact",
+        "parameters": parameters, "strict": False,
+    }]
 
 
 def test_responses_round_trips_tool_calls_without_server_side_state(responses_transport: list[httpx.Request]) -> None:

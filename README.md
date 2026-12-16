@@ -174,7 +174,9 @@ role above, and set `AZURE_TOKEN_CREDENTIALS=ManagedIdentityCredential`.
 independently of authentication. The native Responses adapter sends canonical
 messages and function call results as stateless Responses input, maps JSON
 Schema output to `text.format`, and reports Responses token usage and stop
-status. It requests `store=false`. Use `/openai/v1` for stateless reasoning
+status. Function tools use `strict=false` so their optional arguments remain
+optional; this does not change strict JSON Schema output formats. It requests
+`store=false`. Use `/openai/v1` for stateless reasoning
 tool calls. This endpoint supports encrypted reasoning output, which the
 adapter replays during an active tool continuation. Both API key
 and Entra modes remain available. A `/openai/v1` base URL
